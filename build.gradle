@@ -38,7 +38,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'io.papermc.paper:paper-api:26.2.build.121-stable'
+    compileOnly 'io.papermc.paper:paper-api:26.3.build.249-stable'
     compileOnly 'net.luckperms:api:5.4'
     compileOnly 'com.github.MilkBowl:VaultAPI:1.7.1'
 
@@ -50,7 +50,7 @@ dependencies {
     velocityCompileOnly 'com.velocitypowered:velocity-api:4.1.1-SNAPSHOT'
     velocityAnnotationProcessor 'com.velocitypowered:velocity-api:4.1.1-SNAPSHOT'
 
-    testImplementation 'io.papermc.paper:paper-api:26.2.build.121-stable'
+    testImplementation 'io.papermc.paper:paper-api:26.3.build.249-stable'
     testImplementation 'net.luckperms:api:5.4'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testImplementation 'org.mockito:mockito-core:5.23.0'
