@@ -8,6 +8,8 @@ folia-supported: true
 softdepend:
   - LuckPerms
   - Vault
+  - CombatLogX
+  - mcMMO
 commands:
   easyvip:
     description: Main EasyVip command

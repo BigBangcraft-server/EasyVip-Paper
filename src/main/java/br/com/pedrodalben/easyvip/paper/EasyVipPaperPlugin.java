@@ -168,6 +168,9 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
             return;
         }
 
+        // Kit VIP (etapa 3): schema SQL + reconciliacao
+        br.com.pedrodalben.easyvip.kit.KitService.initialize(this);
+
         EasyVipApi legacyApi = LegacyVipCapabilityBridge.create(
                 () -> EasyVipConfig.tiers.list,
                 PersistenceManager::getPlayerVips,

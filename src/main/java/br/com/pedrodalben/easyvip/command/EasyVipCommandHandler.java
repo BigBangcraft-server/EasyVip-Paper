@@ -2,6 +2,7 @@ package br.com.pedrodalben.easyvip.command;
 
 import br.com.pedrodalben.easyvip.action.ActionExecutor;
 import br.com.pedrodalben.easyvip.config.EasyVipConfig;
+import br.com.pedrodalben.easyvip.kit.KitService;
 import br.com.pedrodalben.easyvip.model.AuditLogRecord;
 import br.com.pedrodalben.easyvip.model.KeyRecord;
 import br.com.pedrodalben.easyvip.model.PendingVariantSelection;
@@ -114,6 +115,14 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 if (!checkPermission(sender, "easyvip.use")) return true;
                 return handleConfirmKey(sender);
 
+            case "kit":
+                if (!checkPermission(sender, "easyvip.use")) return true;
+                if (!(sender instanceof Player kitPlayer)) {
+                    TextUtil.sendMessage(sender, EasyVipConfig.messages.playerOnly);
+                    return true;
+                }
+                return KitService.handleKitCommand(kitPlayer);
+
             case "info":
             case "time":
                 if (!checkPermission(sender, "easyvip.use")) return true;
@@ -199,6 +208,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
     private boolean executeHelp(CommandSender sender) {
         TextUtil.sendMessage(sender, "§7[§eEasyVip§7] " + EasyVipConfig.localized("§eAvailable commands:", "§eComandos disponíveis:"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip use <key> §8- §7" + EasyVipConfig.localized("redeem a key", "resgatar uma chave"));
+        TextUtil.sendMessage(sender, "§7- §f/easyvip kit §8- §7" + EasyVipConfig.localized("redeem your VIP kit (30-day global cooldown)", "resgatar o kit do VIP (cooldown global de 30 dias)"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip confirm §8- §7" + EasyVipConfig.localized("confirm key redemption", "confirmar o uso de uma chave"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip info [player] §8- §7" + EasyVipConfig.localized("view VIP times", "ver tempos de VIP"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip select <tier> §8- §7" + EasyVipConfig.localized("set active VIP", "definir VIP ativo"));
@@ -1035,6 +1045,35 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
         switch (sub) {
             case "network":
                 return handleNetworkDiagnostics(sender, args.subList(1, args.size()));
+
+            case "kitinfo": {
+                if (args.size() < 2) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitinfo <player>");
+                    return true;
+                }
+                Player target = Bukkit.getPlayer(args.get(1));
+                UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(args.get(1)).getUniqueId();
+                TextUtil.sendMessage(sender, KitService.kitInfo(uuid));
+                return true;
+            }
+
+            case "kitretry": {
+                if (args.size() < 2) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitretry <claim_id>");
+                    return true;
+                }
+                TextUtil.sendMessage(sender, KitService.kitRetry(args.get(1)));
+                return true;
+            }
+
+            case "kitcancel": {
+                if (args.size() < 2) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitcancel <claim_id>");
+                    return true;
+                }
+                TextUtil.sendMessage(sender, KitService.kitCancel(args.get(1)));
+                return true;
+            }
 
             case "addvip": {
                 if (args.size() < 4) {

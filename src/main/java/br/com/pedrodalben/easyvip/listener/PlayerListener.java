@@ -58,6 +58,9 @@ public final class PlayerListener implements Listener {
                     .exceptionally(error -> null);
         }
 
+        // 1b. Kit VIP: reconciliacao de reserva/entregas ambiguas (nunca reenvia)
+        br.com.pedrodalben.easyvip.kit.KitService.reconcileOnJoin(player);
+
         // 2. WebStore player sync
         if (WebStoreSyncService.isEnabled() && (EasyVipConfig.webstore.syncOnJoin || EasyVipConfig.webstore.syncOnLogin)) {
             String ip = player.getAddress() != null ? player.getAddress().getAddress().getHostAddress() : "";
