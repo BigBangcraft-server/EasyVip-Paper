@@ -2,7 +2,7 @@ package br.com.pedrodalben.easyvip.command;
 
 import br.com.pedrodalben.easyvip.action.ActionExecutor;
 import br.com.pedrodalben.easyvip.config.EasyVipConfig;
-import br.com.pedrodalben.easyvip.kit.KitService;
+import br.com.pedrodalben.easyvip.kit.KitBridge;
 import br.com.pedrodalben.easyvip.model.AuditLogRecord;
 import br.com.pedrodalben.easyvip.model.KeyRecord;
 import br.com.pedrodalben.easyvip.model.PendingVariantSelection;
@@ -116,12 +116,9 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 return handleConfirmKey(sender);
 
             case "kit":
-                if (!checkPermission(sender, "easyvip.use")) return true;
-                if (!(sender instanceof Player kitPlayer)) {
-                    TextUtil.sendMessage(sender, EasyVipConfig.messages.playerOnly);
-                    return true;
-                }
-                return KitService.handleKitCommand(kitPlayer);
+                // Fase 4: entrega é pelo menu nativo do PlayerKits 2 (/kit).
+                TextUtil.sendMessage(sender, "§eOs kits VIP são resgatados pelo menu §f/kit§e (PlayerKits 2).");
+                return true;
 
             case "info":
             case "time":
@@ -1053,27 +1050,20 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 }
                 Player target = Bukkit.getPlayer(args.get(1));
                 UUID uuid = target != null ? target.getUniqueId() : Bukkit.getOfflinePlayer(args.get(1)).getUniqueId();
-                TextUtil.sendMessage(sender, KitService.kitInfo(uuid));
+                TextUtil.sendMessage(sender, KitBridge.kitInfo(uuid));
                 return true;
             }
 
-            case "kitretry": {
-                if (args.size() < 2) {
-                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitretry <claim_id>");
+            case "kitrecord": {
+                if (args.size() < 3) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitrecord <player> <tier>");
                     return true;
                 }
-                TextUtil.sendMessage(sender, KitService.kitRetry(args.get(1)));
+                TextUtil.sendMessage(sender, KitBridge.recordClaim(args.get(1), args.get(2)));
                 return true;
             }
 
-            case "kitcancel": {
-                if (args.size() < 2) {
-                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin kitcancel <claim_id>");
-                    return true;
-                }
-                TextUtil.sendMessage(sender, KitService.kitCancel(args.get(1)));
-                return true;
-            }
+
 
             case "addvip": {
                 if (args.size() < 4) {
