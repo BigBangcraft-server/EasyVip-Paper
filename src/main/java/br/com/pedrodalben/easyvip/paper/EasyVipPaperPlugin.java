@@ -163,7 +163,12 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
             getLogger().info("Persistence initialized in "
                     + (PersistenceManager.isSqlMode() ? "SQL" : "JSON") + " mode.");
         } catch (Exception e) {
-            getLogger().severe("Failed to initialize EasyVip persistence manager: " + e.getClass().getSimpleName());
+            getLogger().severe("Failed to initialize EasyVip persistence manager: " + e);
+            Throwable cause = e.getCause();
+            while (cause != null) {
+                getLogger().severe("  cause: " + cause);
+                cause = cause.getCause();
+            }
             getServer().getPluginManager().disablePlugin(this);
             return;
         }

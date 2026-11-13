@@ -45,6 +45,10 @@ public final class SqlDatabaseManager {
             config.setLeakDetectionThreshold(EasyVipConfig.integrations.sqlLeakDetectionThresholdSeconds * 1000L);
         }
         config.setPoolName("EasyVip-SQL");
+        try {
+            config.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        } catch (Throwable ignored) {
+        }
         // Do not downgrade transport security. Connector/J uses the JDBC URL's
         // sslMode (or its secure default); deployments needing strict identity
         // verification must set sslMode=VERIFY_IDENTITY in that URL.

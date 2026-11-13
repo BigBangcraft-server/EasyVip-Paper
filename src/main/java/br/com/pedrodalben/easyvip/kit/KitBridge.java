@@ -34,7 +34,7 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
  * e registra a entrega via /easyvip admin kitrecord (ação `console_command`
  * com `execute_before_items: true` no kit do PK2 — registro ANTES dos itens:
  * nunca duplica entrega; falha de entrega é reconciliada com `/kit give` nativo)
- * e aplica o diferencial permanente de mcMMO.
+ * e aplica o diferencial permanente de mcMMO (XP fixo por skill).
  *
  * Armazenamento: data/kit_history.json (arquivo próprio do EasyVIP, funciona
  * nos modos JSON e SQL). Histórico de mcMMO nunca é apagado por expiração.
@@ -213,13 +213,13 @@ public final class KitBridge extends PlaceholderExpansion {
             PlayerKitHistory h = history.computeIfAbsent(uuid.toString(), k -> new PlayerKitHistory());
             h.tierId = tierId;
             h.lastClaimAt = System.currentTimeMillis();
-            // mcMMO diferencial: alvo do tier - já concedido (histórico permanente)
+            // mcMMO diferencial: XP alvo do tier - já concedido (histórico permanente)
             if (player != null && Bukkit.getPluginManager().getPlugin("mcMMO") != null) {
-                for (var entry : KitContent.mcmmoTarget(tierId).entrySet()) {
+                for (var entry : KitContent.mcmmoXpTarget(tierId).entrySet()) {
                     long granted = h.mcmmoGranted.getOrDefault(entry.getKey(), 0L);
                     long delta = entry.getValue() - granted;
                     if (delta <= 0) continue;
-                    boolean ok = dispatchMcmmoAddLevels(playerName, entry.getKey(), (int) delta);
+                    boolean ok = dispatchMcmmoAddXp(playerName, entry.getKey(), (int) delta);
                     if (ok) {
                         h.mcmmoGranted.put(entry.getKey(), (long) entry.getValue());
                     } else {
@@ -240,11 +240,11 @@ public final class KitBridge extends PlaceholderExpansion {
 
     private static final Object this_ = new Object();
 
-    private static boolean dispatchMcmmoAddLevels(String playerName, String skill, int levels) {
+    private static boolean dispatchMcmmoAddXp(String playerName, String skill, int xp) {
         if (Bukkit.getPluginManager().getPlugin("mcMMO") == null) return false;
-        String first = "addlevels " + playerName + " " + skill + " " + levels;
+        String first = "addxp " + playerName + " " + skill + " " + xp;
         if (dispatchAllowed(first)) return true;
-        return dispatchAllowed("mcmmo addlevels " + playerName + " " + skill + " " + levels);
+        return dispatchAllowed("mcmmo addxp " + playerName + " " + skill + " " + xp);
     }
 
     private static boolean dispatchAllowed(String command) {
@@ -271,7 +271,7 @@ public final class KitBridge extends PlaceholderExpansion {
         if (!h.mcmmoGranted.isEmpty()) {
             sb.append("\n§bmcMMO concedido: ");
             for (var m : h.mcmmoGranted.entrySet()) {
-                sb.append(m.getKey()).append(" +").append(m.getValue()).append("  ");
+                sb.append(m.getKey()).append(" +").append(m.getValue()).append(" XP  ");
             }
         }
         return sb.toString();

@@ -12,11 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class KitContentTest {
 
     @Test
-    void mcmmoTargetsMatchMatrix() {
-        assertEquals(25, KitContent.mcmmoTarget("vip_estelar").values().stream().mapToInt(Integer::intValue).sum());
-        assertEquals(75, KitContent.mcmmoTarget("vip_cosmico").values().stream().mapToInt(Integer::intValue).sum());
-        assertEquals(150, KitContent.mcmmoTarget("vip_bigbang").values().stream().mapToInt(Integer::intValue).sum());
-        assertTrue(KitContent.mcmmoTarget("vip_desconhecido").isEmpty());
+    void mcmmoXpTargetsMatchMatrix() {
+        assertEquals(25_000, KitContent.mcmmoXpTarget("vip_estelar").values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(75_000, KitContent.mcmmoXpTarget("vip_cosmico").values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(150_000, KitContent.mcmmoXpTarget("vip_bigbang").values().stream().mapToInt(Integer::intValue).sum());
+        assertTrue(KitContent.mcmmoXpTarget("vip_desconhecido").isEmpty());
     }
 
     @Test
@@ -30,16 +30,16 @@ class KitContentTest {
         var h = new KitBridge.PlayerKitHistory();
         h.tierId = "vip_cosmico";
         h.lastClaimAt = 123456789L;
-        h.mcmmoGranted.put("Mining", 15L);
-        h.mcmmoGranted.put("Fishing", 15L);
+        h.mcmmoGranted.put("Mining", 15_000L);
+        h.mcmmoGranted.put("Fishing", 15_000L);
         Map<String, KitBridge.PlayerKitHistory> data = new java.util.HashMap<>();
         data.put("56bae3ea-8546-4f06-a04a-fe3d5a29965a", h);
         var parsed = KitBridge.parseJson(KitBridge.toJson(data));
         var back = parsed.get("56bae3ea-8546-4f06-a04a-fe3d5a29965a");
         assertEquals("vip_cosmico", back.tierId);
         assertEquals(123456789L, back.lastClaimAt);
-        assertEquals(15L, back.mcmmoGranted.get("Mining"));
-        assertEquals(15L, back.mcmmoGranted.get("Fishing"));
+        assertEquals(15_000L, back.mcmmoGranted.get("Mining"));
+        assertEquals(15_000L, back.mcmmoGranted.get("Fishing"));
     }
 
     @Test

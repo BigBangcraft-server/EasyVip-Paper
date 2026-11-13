@@ -23,12 +23,12 @@ public final class KitContent {
     private KitContent() {
     }
 
-    /** Bônus total de mcMMO por conta para o maior tier já recebido (por habilidade). */
-    public static Map<String, Integer> mcmmoTarget(String tierId) {
+    /** XP de mcMMO por skill para o maior tier já recebido (histórico permanente). */
+    public static Map<String, Integer> mcmmoXpTarget(String tierId) {
         return switch (tierId) {
-            case "vip_estelar" -> Map.of("Mining", 5, "Woodcutting", 5, "Excavation", 5, "Herbalism", 5, "Fishing", 5);
-            case "vip_cosmico" -> Map.of("Mining", 15, "Woodcutting", 15, "Excavation", 15, "Herbalism", 15, "Fishing", 15);
-            case "vip_bigbang" -> Map.of("Mining", 30, "Woodcutting", 30, "Excavation", 30, "Herbalism", 30, "Fishing", 30);
+            case "vip_estelar" -> Map.of("Mining", 5_000, "Woodcutting", 5_000, "Excavation", 5_000, "Herbalism", 5_000, "Fishing", 5_000);
+            case "vip_cosmico" -> Map.of("Mining", 15_000, "Woodcutting", 15_000, "Excavation", 15_000, "Herbalism", 15_000, "Fishing", 15_000);
+            case "vip_bigbang" -> Map.of("Mining", 30_000, "Woodcutting", 30_000, "Excavation", 30_000, "Herbalism", 30_000, "Fishing", 30_000);
             default -> Map.of();
         };
     }
