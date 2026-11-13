@@ -1086,6 +1086,14 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                         + " §7aplicado: §f" + result.appliedNow
                         + (result.failedSkills.isEmpty() ? "" : " §cpendente: " + result.failedSkills)
                         + (result.ambiguousSkills.isEmpty() ? "" : " §6ambíguo: " + result.ambiguousSkills));
+                Player granted = Bukkit.getPlayer(uuid);
+                if (granted != null && !result.appliedNow.isEmpty()) {
+                    String bonusMessage = VipRewardService.activationMessage(result, args.get(1));
+                    if (bonusMessage != null) {
+                        TextUtil.sendMessage(granted, bonusMessage);
+                    }
+                    McmmoGrantStore.markNotified(uuid);
+                }
                 return true;
             }
             case "regrant": {
