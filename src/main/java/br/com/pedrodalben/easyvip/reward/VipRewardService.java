@@ -286,6 +286,29 @@ public final class VipRewardService {
         return new Result(Outcome.PARTIAL, tierId, target, appliedNow, totals, failed, ambiguous);
     }
 
+    /**
+     * Converte XP bancado por concessões offline em níveis.
+     *
+     * addRawXPOffline grava o XP no perfil sem rodar o level-up do mcMMO; o
+     * processamento nativo só acontece no próximo ganho de XP. Ao entrar,
+     * damos 1 XP por habilidade com histórico APPLIED para disparar o
+     * processamento e o jogador ver os níveis imediatamente.
+     */
+    public static void flushBankedXp(Player player, UUID uuid) {
+        if (player == null || !player.isOnline() || !McmmoApi.available()) {
+            return;
+        }
+        Map<String, Integer> applied = McmmoGrantStore.appliedXp(uuid);
+        if (applied.isEmpty()) {
+            return;
+        }
+        for (String skill : McmmoBonusRules.SKILLS) {
+            if (applied.getOrDefault(skill, 0) > 0) {
+                McmmoApi.addXp(player, uuid, skill, 1);
+            }
+        }
+    }
+
     /** Retry seguro de linhas FAILED (a API nunca foi chamada). */
     public static Result retryFailed(UUID uuid, String playerName) {
         List<McmmoGrantStore.Row> rows = McmmoGrantStore.rows(uuid);

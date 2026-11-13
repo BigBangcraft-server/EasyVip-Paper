@@ -103,5 +103,7 @@ public final class VipRewardListener implements Listener {
         for (String notice : notices) {
             TextUtil.sendMessage(player, notice);
         }
+        // Concessões offline ficam bancadas em XP; isso converte em níveis já.
+        VipRewardService.flushBankedXp(player, uuid);
     }
 }
