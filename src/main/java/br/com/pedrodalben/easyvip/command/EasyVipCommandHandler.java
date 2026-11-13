@@ -12,6 +12,7 @@ import br.com.pedrodalben.easyvip.persistence.PersistenceManager;
 import br.com.pedrodalben.easyvip.platform.PermissionBridge;
 import br.com.pedrodalben.easyvip.platform.TextUtil;
 import br.com.pedrodalben.easyvip.reward.DailyKitLedger;
+import br.com.pedrodalben.easyvip.reward.McmmoGrantStore;
 import br.com.pedrodalben.easyvip.reward.McmmoBonusRules;
 import br.com.pedrodalben.easyvip.reward.VipRewardService;
 import br.com.pedrodalben.easyvip.service.ExpirationService;
@@ -230,7 +231,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
             TextUtil.sendMessage(sender, "§7- §f/easyvip config reload|validate §8- §7" + EasyVipConfig.localized("reload or validate config", "recarregar/validar config"));
             TextUtil.sendMessage(sender, "§7- §f/easyvip admin kitinfo|kitrecord <player> ... §8- §7" + EasyVipConfig.localized("activation kit history", "histórico do kit de ativação"));
             TextUtil.sendMessage(sender, "§7- §f/easyvip admin dailyinfo|dailyrecord|dailyreset <player> ... §8- §7" + EasyVipConfig.localized("daily kit cooldown", "cooldown do kit diário"));
-            TextUtil.sendMessage(sender, "§7- §f/easyvip admin mcmmo <info|grant|reconcile|resolve> ... §8- §7" + EasyVipConfig.localized("mcMMO bonus history", "histórico do bônus mcMMO"));
+            TextUtil.sendMessage(sender, "§7- §f/easyvip admin mcmmo <info|grant|regrant|reconcile|resolve> ... §8- §7" + EasyVipConfig.localized("mcMMO bonus history", "histórico do bônus mcMMO"));
         }
         return true;
     }
@@ -1039,7 +1040,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
 
     private boolean handleMcmmoAdmin(CommandSender sender, List<String> args) {
         if (args.isEmpty()) {
-            TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo <info|grant|reconcile|resolve> ...");
+            TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo <info|grant|regrant|reconcile|resolve> ...");
             return true;
         }
         String sub = args.get(0).toLowerCase(Locale.ROOT);
@@ -1087,6 +1088,37 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                         + (result.ambiguousSkills.isEmpty() ? "" : " §6ambíguo: " + result.ambiguousSkills));
                 return true;
             }
+            case "regrant": {
+                if (args.size() < 3) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo regrant <player> <tier>");
+                    return true;
+                }
+                String tier = args.get(2);
+                if (McmmoBonusRules.xpFor(tier) <= 0) {
+                    TextUtil.sendMessage(sender, "§cTier sem bônus de mcMMO: " + tier);
+                    return true;
+                }
+                UUID uuid = resolveUuid(args.get(1));
+                if (uuid == null) {
+                    TextUtil.sendMessage(sender, "§cJogador não encontrado.");
+                    return true;
+                }
+                VipRewardService.Result result = VipRewardService.regrant(
+                        uuid, args.get(1), tier, sender.getName());
+                TextUtil.sendMessage(sender, "§7Regrant §f" + tier + "§7: §f" + result.outcome
+                        + " §7aplicado: §f" + result.appliedNow
+                        + (result.failedSkills.isEmpty() ? "" : " §cpendente: " + result.failedSkills)
+                        + (result.ambiguousSkills.isEmpty() ? "" : " §6ambíguo: " + result.ambiguousSkills));
+                Player target = Bukkit.getPlayer(uuid);
+                if (target != null && !result.appliedNow.isEmpty()) {
+                    String bonusMessage = VipRewardService.activationMessage(result, args.get(1));
+                    if (bonusMessage != null) {
+                        TextUtil.sendMessage(target, bonusMessage);
+                    }
+                    McmmoGrantStore.markNotified(uuid);
+                }
+                return true;
+            }
             case "reconcile": {
                 boolean apply = args.stream().anyMatch(arg -> arg.equalsIgnoreCase("--apply")
                         || arg.equalsIgnoreCase("apply"));
@@ -1128,7 +1160,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 return true;
             }
             default:
-                TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo <info|grant|reconcile|resolve> ...");
+                TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo <info|grant|regrant|reconcile|resolve> ...");
                 return true;
         }
     }
@@ -2052,11 +2084,11 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 if (args.length == 4) return filterMatches(McmmoBonusRules.DAILY_KIT_TIERS, args[3]);
             }
             if (adminSub.equals("mcmmo")) {
-                if (args.length == 3) return filterMatches(List.of("info", "grant", "reconcile", "resolve"), args[2]);
+                if (args.length == 3) return filterMatches(List.of("info", "grant", "regrant", "reconcile", "resolve"), args[2]);
                 if (args.length == 4) return filterMatches(onlinePlayerNames(), args[3]);
                 if (args.length == 5) {
                     String mcmmoSub = args[2].toLowerCase(Locale.ROOT);
-                    if (mcmmoSub.equals("grant")) {
+                    if (mcmmoSub.equals("grant") || mcmmoSub.equals("regrant")) {
                         return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[4]);
                     }
                     if (mcmmoSub.equals("resolve")) {

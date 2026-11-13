@@ -492,6 +492,72 @@ public final class McmmoGrantStore {
         }
     }
 
+    /**
+     * Regrava uma concessão forçada por admin (ex.: após /mcmmo:skillreset).
+     * Mantém o histórico idempotente: o alvo fica APPLIED e o total nunca diminui.
+     */
+    public static void recordForced(UUID player, String skill, int targetXp, String tierId,
+                                    String source, String note) {
+        long now = System.currentTimeMillis();
+        if (sqlMode) {
+            try {
+                SqlDatabaseManager.withConnection(conn -> {
+                    try (PreparedStatement ps = conn.prepareStatement("""
+                            INSERT INTO easyvip_mcmmo_grants
+                                (player_uuid, skill, target_xp, status, applied_xp, tier_id,
+                                 source, notified, note, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?) AS novo
+                            ON DUPLICATE KEY UPDATE
+                                status = ?,
+                                applied_xp = GREATEST(easyvip_mcmmo_grants.applied_xp, novo.applied_xp),
+                                tier_id = novo.tier_id,
+                                source = novo.source,
+                                note = novo.note,
+                                notified = FALSE,
+                                updated_at = novo.updated_at
+                            """)) {
+                        ps.setString(1, player.toString());
+                        ps.setString(2, skill);
+                        ps.setInt(3, targetXp);
+                        ps.setString(4, APPLIED);
+                        ps.setInt(5, targetXp);
+                        ps.setString(6, safe(tierId));
+                        ps.setString(7, safe(source));
+                        ps.setString(8, truncate(note));
+                        ps.setLong(9, now);
+                        ps.setLong(10, now);
+                        ps.setString(11, APPLIED);
+                        ps.executeUpdate();
+                    }
+                    return null;
+                });
+                return;
+            } catch (RuntimeException error) {
+                logSql("recordForced", error);
+                return;
+            }
+        }
+        synchronized (JSON_LOCK) {
+            Row row = findLocked(player, skill, targetXp);
+            if (row == null) {
+                row = new Row();
+                row.player = player.toString();
+                row.skill = skill;
+                row.target = targetXp;
+                row.created = now;
+                JSON_ROWS.add(row);
+            }
+            row.status = APPLIED;
+            row.applied = Math.max(row.applied, targetXp);
+            row.tier = safe(tierId);
+            row.source = safe(source);
+            row.note = truncate(note);
+            row.notified = false;
+            row.updated = now;
+            saveJson();
+        }
+    }
+
     public static int markNotified(UUID player) {
         if (player == null) {
             return 0;

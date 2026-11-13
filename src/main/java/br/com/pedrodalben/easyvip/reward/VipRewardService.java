@@ -233,6 +233,59 @@ public final class VipRewardService {
                 + String.join(", ", skills) + " §7(total acumulado por habilidade).");
     }
 
+    /**
+     * Reaplica o bônus cheio do tier por decisão administrativa (ex.: o jogador
+     * rodou /mcmmo:skillreset). Não é usado por ativação/renovação; é auditado.
+     */
+    public static Result regrant(UUID uuid, String playerName, String tierId, String operator) {
+        int target = McmmoBonusRules.xpFor(tierId);
+        if (target <= 0) {
+            return new Result(Outcome.NO_CHANGE, tierId, 0, Map.of(), Map.of(), List.of(), List.of());
+        }
+        if (!McmmoApi.available()) {
+            return new Result(Outcome.MCMMO_MISSING, tierId, target, Map.of(), Map.of(), List.of(), List.of());
+        }
+        if (McmmoGrantStore.hasUnresolved(uuid)) {
+            return new Result(Outcome.AMBIGUOUS, tierId, target, Map.of(),
+                    totalsFor(uuid), List.of(), List.of("*"));
+        }
+        Player online = Bukkit.getPlayer(uuid);
+        Map<String, Integer> appliedNow = new LinkedHashMap<>();
+        Map<String, Integer> totals = new LinkedHashMap<>();
+        List<String> failed = new ArrayList<>();
+        List<String> ambiguous = new ArrayList<>();
+        for (String skill : McmmoBonusRules.SKILLS) {
+            int probe = McmmoApi.probe(online, uuid, skill);
+            if (probe < 0) {
+                failed.add(skill);
+                continue;
+            }
+            boolean invoked = McmmoApi.addXp(online, uuid, skill, target);
+            if (!invoked) {
+                ambiguous.add(skill);
+                continue;
+            }
+            int before = McmmoGrantStore.appliedXp(uuid, skill);
+            McmmoGrantStore.recordForced(uuid, skill, target, tierId, "admin_regrant",
+                    "regrant por " + operator + " em " + System.currentTimeMillis());
+            appliedNow.put(skill, target);
+            totals.put(skill, Math.max(before, target));
+        }
+        PersistenceManager.log(operator, "mcmmo_regrant",
+                "player=" + playerName + " uuid=" + uuid + " tier=" + tierId
+                        + " applied=" + appliedNow + " failed=" + failed + " ambiguous=" + ambiguous);
+        if (!appliedNow.isEmpty() && failed.isEmpty() && ambiguous.isEmpty()) {
+            return new Result(Outcome.GRANTED, tierId, target, appliedNow, totals, failed, ambiguous);
+        }
+        if (!appliedNow.isEmpty()) {
+            return new Result(Outcome.PARTIAL, tierId, target, appliedNow, totals, failed, ambiguous);
+        }
+        if (!ambiguous.isEmpty()) {
+            return new Result(Outcome.AMBIGUOUS, tierId, target, appliedNow, totals, failed, ambiguous);
+        }
+        return new Result(Outcome.PARTIAL, tierId, target, appliedNow, totals, failed, ambiguous);
+    }
+
     /** Retry seguro de linhas FAILED (a API nunca foi chamada). */
     public static Result retryFailed(UUID uuid, String playerName) {
         List<McmmoGrantStore.Row> rows = McmmoGrantStore.rows(uuid);
