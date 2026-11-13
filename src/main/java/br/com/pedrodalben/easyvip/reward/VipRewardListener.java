@@ -44,6 +44,20 @@ public final class VipRewardListener implements Listener {
     }
 
     private void applyActivation(UUID uuid, String name, String tier, String source, int attempt) {
+        // Caminho preferido: comando nativo do tiers.toml
+        // (activate = "easyvip admin mcmmo grant %player% <tier>"), que já é
+        // idempotente. O listener fica como fallback para tiers sem comando.
+        var definition = br.com.pedrodalben.easyvip.config.EasyVipConfig.tiers.list.get(tier);
+        if (definition != null && definition.commands != null
+                && definition.commands.activate != null && !definition.commands.activate.isEmpty()) {
+            if (attempt == 0 && VipRewardService.isKitTier(tier) && VipRewardService.hasKitAvailable(uuid)) {
+                Player online = Bukkit.getPlayer(uuid);
+                if (online != null) {
+                    TextUtil.sendMessage(online, VipRewardService.kitAvailableMessage());
+                }
+            }
+            return;
+        }
         VipRewardService.Result result = VipRewardService.grantForTier(uuid, name, tier,
                 "activation:" + source + (attempt > 0 ? ":retry" + attempt : ""));
         PersistenceManager.log("easyvip", "mcmmo_bonus",
