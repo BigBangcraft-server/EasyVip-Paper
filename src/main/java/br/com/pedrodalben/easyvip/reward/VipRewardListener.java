@@ -50,13 +50,8 @@ public final class VipRewardListener implements Listener {
         var definition = br.com.pedrodalben.easyvip.config.EasyVipConfig.tiers.list.get(tier);
         if (definition != null && definition.commands != null
                 && definition.commands.activate != null && !definition.commands.activate.isEmpty()) {
-            if (attempt == 0 && VipRewardService.isKitTier(tier)) {
-                Player online = Bukkit.getPlayer(uuid);
-                if (online != null && !br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(online, tier)
-                        && br.com.pedrodalben.easyvip.kit.KitBridge.hasEverClaimed(uuid)) {
-                    // Já recebeu o kit no ciclo; nada a entregar.
-                }
-            }
+            // Modo 100% nativo (tiers.toml): kit give + addxp fazem a entrega.
+            // O EasyVip não concede nem entrega nada aqui.
             return;
         }
         VipRewardService.Result result = VipRewardService.grantForTier(uuid, name, tier,
@@ -126,10 +121,5 @@ public final class VipRewardListener implements Listener {
         }
         // Concessões offline ficam bancadas em XP; isso converte em níveis já.
         VipRewardService.flushBankedXp(player, uuid);
-        // Ativação offline/pendente: entrega o kit de ativação se nunca recebeu.
-        String activeTier = br.com.pedrodalben.easyvip.kit.KitBridge.activeVipTier(uuid);
-        if (VipRewardService.isKitTier(activeTier)) {
-            br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(player, activeTier);
-        }
     }
 }
