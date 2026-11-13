@@ -287,6 +287,10 @@ public final class KitBridge extends PlaceholderExpansion {
         if (inCombat(player)) {
             return PREFIX + "§cVocê está em combate e não pode resgatar o kit diário.";
         }
+        if (!DailyKitLedger.isAvailable()) {
+            return PREFIX + "§cO cooldown diário está indisponível agora. Nenhum kit foi liberado; "
+                    + "avise a administração.";
+        }
         String claimId = UUID.randomUUID().toString();
         DailyKitLedger.Reservation reservation = DailyKitLedger.reserve(uuid, vipTier, claimId);
         if (reservation == DailyKitLedger.Reservation.COOLDOWN) {

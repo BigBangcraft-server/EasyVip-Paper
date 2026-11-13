@@ -215,30 +215,22 @@ public final class VipRewardService {
         return "§aSeu kit de ativação está disponível para resgate. Use §f/kit§a.";
     }
 
-    /** Mensagens de concessões aplicadas enquanto o jogador estava offline. */
+    /** Mensagem (uma) de concessões aplicadas enquanto o jogador estava offline. */
     public static List<String> consumeJoinNotices(UUID uuid) {
         List<McmmoGrantStore.Row> pending = McmmoGrantStore.unnotified(uuid);
         if (pending.isEmpty()) {
             return List.of();
         }
-        Map<String, List<McmmoGrantStore.Row>> byTier = new LinkedHashMap<>();
+        int total = 0;
+        java.util.Set<String> skills = new java.util.LinkedHashSet<>();
         for (McmmoGrantStore.Row row : pending) {
-            byTier.computeIfAbsent(row.tier == null ? "" : row.tier, key -> new ArrayList<>()).add(row);
-        }
-        List<String> messages = new ArrayList<>();
-        for (var entry : byTier.entrySet()) {
-            int xp = 0;
-            List<String> skills = new ArrayList<>();
-            for (McmmoGrantStore.Row row : entry.getValue()) {
-                xp = Math.max(xp, row.applied);
-                skills.add(row.skill);
-            }
-            messages.add("§aBônus de mcMMO do VIP §e" + displayName(entry.getKey())
-                    + " §aaplicado: §e+" + McmmoBonusRules.formatXp(xp) + " XP §aem "
-                    + String.join(", ", skills) + ".");
+            total = Math.max(total, row.applied);
+            skills.add(row.skill);
         }
         McmmoGrantStore.markNotified(uuid);
-        return messages;
+        return List.of("§aBônus de mcMMO creditado: §e+"
+                + McmmoBonusRules.formatXp(total) + " XP §aem "
+                + String.join(", ", skills) + " §7(total acumulado por habilidade).");
     }
 
     /** Retry seguro de linhas FAILED (a API nunca foi chamada). */
@@ -394,7 +386,7 @@ public final class VipRewardService {
             Result result = grantForTier(uuid, name, tier, "reconcile");
             line.append(" §7→ §f").append(result.outcome)
                     .append(result.appliedNow.isEmpty() ? "" : " " + summarizeXp(result.appliedNow));
-            if (result.outcome == Outcome.GRANTED || result.outcome == Outcome.PARTIAL) {
+            if (!result.appliedNow.isEmpty()) {
                 granted++;
             } else if (result.outcome == Outcome.AMBIGUOUS) {
                 ambiguous++;

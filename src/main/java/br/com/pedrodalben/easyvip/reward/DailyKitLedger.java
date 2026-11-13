@@ -59,6 +59,8 @@ public final class DailyKitLedger {
     private static final Object LOCK = new Object();
     private static Path jsonFile;
     private static volatile boolean sqlMode;
+    /** Fail-closed: se o ledger não pôde ser lido/gravado, nenhum kit diário é liberado. */
+    private static volatile boolean available = true;
 
     private DailyKitLedger() {
     }
@@ -67,6 +69,7 @@ public final class DailyKitLedger {
         sqlMode = SqlDatabaseManager.isInitialized();
         jsonFile = dataDir.resolve("daily_kit_history.json");
         CACHE.clear();
+        available = true;
         if (sqlMode) {
             try {
                 SqlDatabaseManager.withConnection(conn -> {
@@ -96,6 +99,7 @@ public final class DailyKitLedger {
                     return null;
                 });
             } catch (RuntimeException error) {
+                available = false;
                 Bukkit.getLogger().severe("[EasyVip-Rewards] Falha ao preparar easyvip_daily_kit_claims: "
                         + error.getMessage() + " — kits diários ficarão bloqueados (fail-closed).");
             }
@@ -104,8 +108,13 @@ public final class DailyKitLedger {
         }
     }
 
+    /** False quando o ledger não está disponível: o gate do PlayerKits2 fecha. */
+    public static boolean isAvailable() {
+        return available;
+    }
+
     public static boolean isReady(UUID player) {
-        if (player == null) {
+        if (player == null || !available) {
             return false;
         }
         Claim claim = CACHE.get(player);
@@ -143,10 +152,10 @@ public final class DailyKitLedger {
                                 (player_uuid, last_claim_at, tier_id, claim_id, updated_at)
                             VALUES (?, ?, ?, ?, ?) AS novo
                             ON DUPLICATE KEY UPDATE
-                                updated_at = IF(novo.last_claim_at - last_claim_at >= ?, novo.updated_at, updated_at),
-                                tier_id = IF(novo.last_claim_at - last_claim_at >= ?, novo.tier_id, tier_id),
-                                claim_id = IF(novo.last_claim_at - last_claim_at >= ?, novo.claim_id, claim_id),
-                                last_claim_at = IF(novo.last_claim_at - last_claim_at >= ?, novo.last_claim_at, last_claim_at)
+                                updated_at = IF(novo.last_claim_at - easyvip_daily_kit_claims.last_claim_at >= ?, novo.updated_at, easyvip_daily_kit_claims.updated_at),
+                                tier_id = IF(novo.last_claim_at - easyvip_daily_kit_claims.last_claim_at >= ?, novo.tier_id, easyvip_daily_kit_claims.tier_id),
+                                claim_id = IF(novo.last_claim_at - easyvip_daily_kit_claims.last_claim_at >= ?, novo.claim_id, easyvip_daily_kit_claims.claim_id),
+                                last_claim_at = IF(novo.last_claim_at - easyvip_daily_kit_claims.last_claim_at >= ?, novo.last_claim_at, easyvip_daily_kit_claims.last_claim_at)
                             """)) {
                         ps.setString(1, player.toString());
                         ps.setLong(2, now);
@@ -180,8 +189,11 @@ public final class DailyKitLedger {
                     return Reservation.COOLDOWN;
                 });
             } catch (RuntimeException error) {
+                available = false;
                 Bukkit.getLogger().severe("[EasyVip-Rewards] SQL daily reserve falhou: "
-                        + error.getClass().getSimpleName());
+                        + error.getClass().getSimpleName()
+                        + (error.getMessage() == null ? "" : " — " + error.getMessage())
+                        + " — kits diários bloqueados até reinício (fail-closed).");
                 return Reservation.ERROR;
             }
         }
