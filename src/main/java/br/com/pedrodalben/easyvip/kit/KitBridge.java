@@ -250,7 +250,11 @@ public final class KitBridge extends PlaceholderExpansion {
         UUID uuid = player.getUniqueId();
         String activeTier = activeVipTier(uuid);
         if (!tierId.equals(activeTier)) {
-            return PREFIX + "§cKit " + tierId + " não registrado: o VIP ativo é " + activeTier + ".";
+            // O gate real é o `extra_requirements` do PlayerKits 2. Aqui apenas
+            // registramos o resgate mesmo se a leitura do tier falhar, para
+            // nunca deixar o cooldown sem carimbo (fail-closed contra duplicação).
+            Bukkit.getLogger().warning("[KitBridge] kitrecord " + tierId + " com tier ativo "
+                    + activeTier + " para " + playerName + " — registrando mesmo assim.");
         }
         synchronized (HISTORY_LOCK) {
             PlayerKitHistory h = history.computeIfAbsent(uuid.toString(), k -> new PlayerKitHistory());
