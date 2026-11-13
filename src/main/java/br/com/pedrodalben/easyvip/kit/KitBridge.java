@@ -55,6 +55,12 @@ public final class KitBridge extends PlaceholderExpansion {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZONE);
     private static final long CACHE_TTL_MILLIS = 5_000L;
 
+    /** Nome do kit de ativação no PlayerKits 2 por tier (constante, nunca input). */
+    private static final Map<String, String> ACTIVATION_KIT_BY_TIER = Map.of(
+            "vip_estelar", "vip_estelar",
+            "vip_cosmico", "vip_cosmico",
+            "vip_bigbang", "vip_bigbang");
+
     private static final Object HISTORY_LOCK = new Object();
     private static Path dataFile;
     private static final Map<String, PlayerKitHistory> history = new ConcurrentHashMap<>();
@@ -196,6 +202,51 @@ public final class KitBridge extends PlaceholderExpansion {
             return null;
         }
         return new LegacyGrantView(h.tierId, h.lastClaimAt, Map.copyOf(h.mcmmoGranted));
+    }
+
+    /** True quando o jogador já recebeu o kit de ativação alguma vez. */
+    public static boolean hasEverClaimed(UUID uuid) {
+        PlayerKitHistory h = history.get(uuid.toString());
+        return h != null && h.lastClaimAt > 0L;
+    }
+
+    /**
+     * Entrega automática do kit de ativação na primeira ativação elegível.
+     *
+     * Usa o comando nativo `/kit give` do PlayerKits 2 (mesma entrega, mesmos
+     * itens, checagem de espaço e auto_armor). Só entrega quando o jogador
+     * NUNCA recebeu o kit (lastClaimAt == 0), o tier ativo confere e ele está
+     * online e fora de combate. O `kitrecord` da ação do PK2 grava o cooldown
+     * de 30 dias; upgrades/renovações seguintes não entregam de novo.
+     */
+    public static boolean deliverActivationKit(Player player, String tierId) {
+        if (player == null || !player.isOnline() || tierId == null) {
+            return false;
+        }
+        String kitName = ACTIVATION_KIT_BY_TIER.get(tierId);
+        if (kitName == null) {
+            return false;
+        }
+        UUID uuid = player.getUniqueId();
+        if (hasEverClaimed(uuid)) {
+            return false;
+        }
+        if (!tierId.equals(activeVipTier(uuid))) {
+            return false;
+        }
+        if (inCombat(player)) {
+            player.sendMessage(PREFIX + "§eSeu kit de ativação está disponível. "
+                    + "Resgate com §f/kit§e quando sair do combate.");
+            return false;
+        }
+        try {
+            return Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
+                    "kit give " + kitName + " " + player.getName());
+        } catch (Throwable error) {
+            Bukkit.getLogger().warning("[KitBridge] Falha ao entregar kit " + kitName
+                    + " para " + player.getName() + ": " + error.getClass().getSimpleName());
+            return false;
+        }
     }
 
     public static String activeVipTier(UUID uuid) {

@@ -1263,6 +1263,43 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 return true;
             }
 
+            case "vipreward": {
+                if (args.size() < 3) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin vipreward <player> <tier>");
+                    return true;
+                }
+                String tier = args.get(2);
+                if (McmmoBonusRules.xpFor(tier) <= 0) {
+                    TextUtil.sendMessage(sender, "§cTier sem bônus de mcMMO: " + tier);
+                    return true;
+                }
+                UUID uuid = resolveUuid(args.get(1));
+                if (uuid == null) {
+                    TextUtil.sendMessage(sender, "§cJogador não encontrado.");
+                    return true;
+                }
+                VipRewardService.Result result = VipRewardService.grantForTier(
+                        uuid, args.get(1), tier, "activation_reward:" + sender.getName());
+                Player target = Bukkit.getPlayer(uuid);
+                boolean kitDelivered = false;
+                if (target != null) {
+                    String bonusMessage = VipRewardService.activationMessage(result, args.get(1));
+                    if (bonusMessage != null && !result.appliedNow.isEmpty()) {
+                        TextUtil.sendMessage(target, bonusMessage);
+                        McmmoGrantStore.markNotified(uuid);
+                    }
+                    kitDelivered = KitBridge.deliverActivationKit(target, tier);
+                }
+                PersistenceManager.log(sender.getName(), "vip_activation_reward",
+                        "player=" + args.get(1) + " uuid=" + uuid + " tier=" + tier
+                                + " mcmmo=" + result.outcome + " applied=" + result.appliedNow
+                                + " kit_delivered=" + kitDelivered);
+                TextUtil.sendMessage(sender, "§7Recompensa de ativação §f" + tier + "§7: mcMMO §f"
+                        + result.outcome + " §7" + result.appliedNow
+                        + " §7| kit entregue: §f" + kitDelivered);
+                return true;
+            }
+
             case "mcmmo":
                 return handleMcmmoAdmin(sender, args.subList(1, args.size()));
 
@@ -2042,7 +2079,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
 
         if (sub.equals("admin")) {
             if (args.length == 2) {
-                return filterMatches(List.of("addvip", "addfakevip", "removevip", "generate", "givepackage", "giveitemkey", "audit", "webstore", "savevipactivation", "kitinfo", "kitrecord", "dailyinfo", "dailyrecord", "dailyreset", "mcmmo"), args[1]);
+                return filterMatches(List.of("addvip", "addfakevip", "removevip", "generate", "givepackage", "giveitemkey", "audit", "webstore", "savevipactivation", "kitinfo", "kitrecord", "dailyinfo", "dailyrecord", "dailyreset", "mcmmo", "vipreward"), args[1]);
             }
 
             String adminSub = args[1].toLowerCase(Locale.ROOT);
@@ -2082,6 +2119,10 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
             if (adminSub.equals("kitinfo") || adminSub.equals("dailyinfo")
                     || adminSub.equals("dailyreset")) {
                 if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
+            }
+            if (adminSub.equals("vipreward")) {
+                if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
+                if (args.length == 4) return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[3]);
             }
             if (adminSub.equals("kitrecord")) {
                 if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);

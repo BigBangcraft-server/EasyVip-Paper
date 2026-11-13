@@ -50,10 +50,11 @@ public final class VipRewardListener implements Listener {
         var definition = br.com.pedrodalben.easyvip.config.EasyVipConfig.tiers.list.get(tier);
         if (definition != null && definition.commands != null
                 && definition.commands.activate != null && !definition.commands.activate.isEmpty()) {
-            if (attempt == 0 && VipRewardService.isKitTier(tier) && VipRewardService.hasKitAvailable(uuid)) {
+            if (attempt == 0 && VipRewardService.isKitTier(tier)) {
                 Player online = Bukkit.getPlayer(uuid);
-                if (online != null) {
-                    TextUtil.sendMessage(online, VipRewardService.kitAvailableMessage());
+                if (online != null && !br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(online, tier)
+                        && br.com.pedrodalben.easyvip.kit.KitBridge.hasEverClaimed(uuid)) {
+                    // Já recebeu o kit no ciclo; nada a entregar.
                 }
             }
             return;
@@ -77,7 +78,13 @@ public final class VipRewardListener implements Listener {
         if (!result.appliedNow.isEmpty()) {
             McmmoGrantStore.markNotified(uuid);
         }
-        if (attempt == 0 && VipRewardService.isKitTier(tier) && VipRewardService.hasKitAvailable(uuid)) {
+        boolean kitDelivered = false;
+        if (attempt == 0 && VipRewardService.isKitTier(tier)) {
+            kitDelivered = br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(player, tier);
+        }
+        if (!kitDelivered && attempt == 0 && VipRewardService.isKitTier(tier)
+                && VipRewardService.hasKitAvailable(uuid)
+                && !br.com.pedrodalben.easyvip.kit.KitBridge.hasEverClaimed(uuid)) {
             TextUtil.sendMessage(player, VipRewardService.kitAvailableMessage());
         }
         // Perfil do mcMMO pode não estar carregado no instante da ativação.
@@ -119,5 +126,10 @@ public final class VipRewardListener implements Listener {
         }
         // Concessões offline ficam bancadas em XP; isso converte em níveis já.
         VipRewardService.flushBankedXp(player, uuid);
+        // Ativação offline/pendente: entrega o kit de ativação se nunca recebeu.
+        String activeTier = br.com.pedrodalben.easyvip.kit.KitBridge.activeVipTier(uuid);
+        if (VipRewardService.isKitTier(activeTier)) {
+            br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(player, activeTier);
+        }
     }
 }
