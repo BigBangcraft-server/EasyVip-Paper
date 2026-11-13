@@ -10,34 +10,43 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import br.com.pedrodalben.easyvip.config.EasyVipConfig;
 import br.com.pedrodalben.easyvip.persistence.PersistenceManager;
+import br.com.pedrodalben.easyvip.reward.DailyKitLedger;
+import br.com.pedrodalben.easyvip.reward.McmmoBonusRules;
 import me.clip.placeholderapi.PlaceholderAPI;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 
 /**
- * KitBridge (fase 4) — ponte mínima EasyVIP ↔ PlayerKits 2.
+ * KitBridge (fase 4/etapa 8) — ponte mínima EasyVIP ↔ PlayerKits 2.
  *
- * PlayerKits 2: define, apresenta (menu /kit) e ENTREGA os kits (itens, encantos,
- * auto_armor, checagem de espaço — sem derrubar itens).
+ * PlayerKits 2: define, apresenta (menu /kit) e ENTREGA os kits (itens,
+ * encantos, auto_armor, checagem de espaço — sem derrubar itens).
  *
- * EasyVIP (autoridade do VIP): expõe o gate de elegibilidade como placeholders
- * usados nos `extra_requirements` de cada kit do PK2:
- *   %easyvip_kit_ready%    -> true/false (cooldown global de 30 dias entre os 3 tiers)
+ * EasyVIP (autoridade do VIP e das regras):
+ *   %easyvip_kit_ready%    -> cooldown global de 30 dias do kit de ATIVAÇÃO
+ *   %easyvip_kit_next%     -> data do próximo kit de ativação (America/Sao_Paulo)
+ *   %easyvip_daily_ready%  -> cooldown COMPARTILHADO de 24h dos kits diários
+ *   %easyvip_daily_next%   -> próximo resgate diário (America/Sao_Paulo)
  *   %easyvip_active_tier%  -> vip_estelar | vip_cosmico | vip_bigbang | none
  *   %easyvip_in_combat%    -> true/false (CombatLogX)
- *   %easyvip_kit_next%     -> data do próximo resgate (America/Sao_Paulo) ou "agora"
- * e registra a entrega via /easyvip admin kitrecord (ação `console_command`
- * com `execute_before_items: true` no kit do PK2 — registro ANTES dos itens:
- * nunca duplica entrega; falha de entrega é reconciliada com `/kit give` nativo)
- * e aplica o diferencial permanente de mcMMO (XP fixo por skill).
  *
- * Armazenamento: data/kit_history.json (arquivo próprio do EasyVIP, funciona
- * nos modos JSON e SQL). Histórico de mcMMO nunca é apagado por expiração.
+ * O bônus de mcMMO NÃO fica mais aqui: ele é concedido automaticamente na
+ * ativação do VIP (VipRewardService/McmmoGrantStore) e é independente do kit.
+ *
+ * `kitrecord` e `dailyrecord` são chamados como ação `console_command` com
+ * `execute_before_items: true` no kit do PlayerKits 2: o registro acontece
+ * ANTES dos itens, então uma falha no meio nunca duplica a entrega.
+ *
+ * Armazenamento:
+ *  - kit_history.json: cooldown de 30 dias e histórico de resgates do kit principal
+ *    (preservado da fase 4; o campo legado "mcmmo" só é lido para reconciliação).
+ *  - easyvip_daily_kit_claims (SQL) / daily_kit_history.json: cooldown diário.
  */
 public final class KitBridge extends PlaceholderExpansion {
 
@@ -46,19 +55,21 @@ public final class KitBridge extends PlaceholderExpansion {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZONE);
     private static final long CACHE_TTL_MILLIS = 5_000L;
 
+    private static final Object HISTORY_LOCK = new Object();
     private static Path dataFile;
-    private static Map<String, PlayerKitHistory> history = new HashMap<>();
+    private static final Map<String, PlayerKitHistory> history = new ConcurrentHashMap<>();
     private static long cacheLoadedAt = 0L;
-    private static final Map<String, String> cache = new HashMap<>();
+    private static final Map<String, String> cache = new ConcurrentHashMap<>();
 
-    /** Registro por jogador: último kit concluído + concessões permanentes de mcMMO. */
+    /** Registro por jogador: último kit concluído + concessões legadas de mcMMO. */
     public static class PlayerKitHistory {
         public String tierId;
         public long lastClaimAt;
         public Map<String, Long> mcmmoGranted = new LinkedHashMap<>();
     }
 
-    private record Entry(String tierId, long lastClaimAt, Map<String, Long> mcmmo) {
+    /** Visão somente-leitura do histórico legado (para reconciliação). */
+    public record LegacyGrantView(String tierId, long lastClaimAt, Map<String, Long> mcmmoGranted) {
     }
 
     private KitBridge() {
@@ -81,37 +92,42 @@ public final class KitBridge extends PlaceholderExpansion {
         return true;
     }
 
-    // ─── Storage (JSON atômico com backup) ────────────────────
+    // ─── Storage do kit principal (JSON atômico com backup) ───
 
-    private static synchronized void load() {
-        cacheLoadedAt = 0L;
-        cache.clear();
-        if (dataFile == null || !Files.exists(dataFile)) {
-            history = new HashMap<>();
-            return;
-        }
-        try {
-            String json = Files.readString(dataFile);
-            history = parseJson(json);
-        } catch (IOException error) {
-            Bukkit.getLogger().warning("[KitBridge] Falha ao ler kit_history.json: " + error.getClass().getSimpleName());
-            history = new HashMap<>();
+    private static void load() {
+        synchronized (HISTORY_LOCK) {
+            cacheLoadedAt = 0L;
+            cache.clear();
+            history.clear();
+            if (dataFile == null || !Files.exists(dataFile)) {
+                return;
+            }
+            try {
+                String json = Files.readString(dataFile);
+                history.putAll(parseJson(json));
+            } catch (IOException error) {
+                Bukkit.getLogger().warning("[KitBridge] Falha ao ler kit_history.json: "
+                        + error.getClass().getSimpleName());
+            }
         }
     }
 
-    private static synchronized void save() {
-        try {
-            Files.createDirectories(dataFile.getParent());
-            Path backup = dataFile.resolveSibling("kit_history.json.bak");
-            if (Files.exists(dataFile)) {
-                Files.copy(dataFile, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    private static void save() {
+        synchronized (HISTORY_LOCK) {
+            try {
+                Files.createDirectories(dataFile.getParent());
+                Path backup = dataFile.resolveSibling("kit_history.json.bak");
+                if (Files.exists(dataFile)) {
+                    Files.copy(dataFile, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+                Files.writeString(dataFile, toJson(new HashMap<>(history)));
+            } catch (IOException error) {
+                Bukkit.getLogger().warning("[KitBridge] Falha ao salvar kit_history.json: "
+                        + error.getClass().getSimpleName());
             }
-            Files.writeString(dataFile, toJson(history));
-        } catch (IOException error) {
-            Bukkit.getLogger().warning("[KitBridge] Falha ao salvar kit_history.json: " + error.getClass().getSimpleName());
+            cacheLoadedAt = 0L;
+            cache.clear();
         }
-        cacheLoadedAt = 0L;
-        cache.clear();
     }
 
     /** JSON manual (sem dependência extra): {"<uuid>": {"tier": "...", "last": ms, "mcmmo": {"Mining": 15}}} */
@@ -162,6 +178,26 @@ public final class KitBridge extends PlaceholderExpansion {
         return System.currentTimeMillis() - h.lastClaimAt >= KitContent.COOLDOWN_MILLIS;
     }
 
+    public static long nextKitAt(UUID uuid) {
+        PlayerKitHistory h = history.get(uuid.toString());
+        if (h == null || h.lastClaimAt <= 0L || isKitReady(uuid)) {
+            return 0L;
+        }
+        return h.lastClaimAt + KitContent.COOLDOWN_MILLIS;
+    }
+
+    /** Visão do histórico legado de mcMMO (XP) — só para diagnóstico/reconciliação. */
+    public static LegacyGrantView legacyMcmmo(UUID uuid) {
+        if (uuid == null) {
+            return null;
+        }
+        PlayerKitHistory h = history.get(uuid.toString());
+        if (h == null) {
+            return null;
+        }
+        return new LegacyGrantView(h.tierId, h.lastClaimAt, Map.copyOf(h.mcmmoGranted));
+    }
+
     public static String activeVipTier(UUID uuid) {
         long now = System.currentTimeMillis();
         try {
@@ -188,7 +224,7 @@ public final class KitBridge extends PlaceholderExpansion {
         }
     }
 
-    private static boolean isInCombat(Player player) {
+    public static boolean inCombat(Player player) {
         try {
             var plugin = Bukkit.getPluginManager().getPlugin("CombatLogX");
             if (plugin == null) return false;
@@ -200,65 +236,89 @@ public final class KitBridge extends PlaceholderExpansion {
         }
     }
 
-    // ─── Ações de registro (chamadas pelo PK2) ────────────────
+    // ─── Ações de registro (chamadas pelo PlayerKits 2) ───────
 
-    /** /easyvip admin kitrecord <player> <tier> — registra o kit e aplica o mcMMO diferencial. */
+    /** /easyvip admin kitrecord <player> <tier> — registra o kit de ATIVAÇÃO (sem mcMMO). */
     public static String recordClaim(String playerName, String tierId) {
         if (!KitContent.KIT_TIERS.contains(tierId)) {
             return PREFIX + "§cTier inválido: " + tierId;
         }
-        UUID uuid = Bukkit.getOfflinePlayer(playerName).getUniqueId();
         Player player = Bukkit.getPlayerExact(playerName);
-        synchronized (this_) {
+        if (player == null) {
+            return PREFIX + "§cO jogador " + playerName + " precisa estar online para registrar o kit.";
+        }
+        UUID uuid = player.getUniqueId();
+        String activeTier = activeVipTier(uuid);
+        if (!tierId.equals(activeTier)) {
+            return PREFIX + "§cKit " + tierId + " não registrado: o VIP ativo é " + activeTier + ".";
+        }
+        synchronized (HISTORY_LOCK) {
             PlayerKitHistory h = history.computeIfAbsent(uuid.toString(), k -> new PlayerKitHistory());
             h.tierId = tierId;
             h.lastClaimAt = System.currentTimeMillis();
-            // mcMMO diferencial: XP alvo do tier - já concedido (histórico permanente)
-            if (player != null && Bukkit.getPluginManager().getPlugin("mcMMO") != null) {
-                for (var entry : KitContent.mcmmoXpTarget(tierId).entrySet()) {
-                    long granted = h.mcmmoGranted.getOrDefault(entry.getKey(), 0L);
-                    long delta = entry.getValue() - granted;
-                    if (delta <= 0) continue;
-                    boolean ok = dispatchMcmmoAddXp(playerName, entry.getKey(), (int) delta);
-                    if (ok) {
-                        h.mcmmoGranted.put(entry.getKey(), (long) entry.getValue());
-                    } else {
-                        Bukkit.getLogger().warning("[KitBridge] mcMMO " + entry.getKey() + " ficou pendente para " + playerName + " (reconciliar com kitrecord repetido manual).");
-                    }
-                }
-            }
             save();
         }
         String result = PREFIX + "§aKit " + tierId + " registrado para " + playerName
-                + ". Próximo kit liberado em " + FMT.format(Instant.ofEpochMilli(System.currentTimeMillis() + KitContent.COOLDOWN_MILLIS))
+                + ". Próximo kit liberado em " + FMT.format(Instant.ofEpochMilli(
+                        System.currentTimeMillis() + KitContent.COOLDOWN_MILLIS))
                 + " (horário de Brasília).";
-        if (player != null) {
-            player.sendMessage(result);
-        }
+        player.sendMessage(result);
         return result;
     }
 
-    private static final Object this_ = new Object();
-
-    private static boolean dispatchMcmmoAddXp(String playerName, String skill, int xp) {
-        if (Bukkit.getPluginManager().getPlugin("mcMMO") == null) return false;
-        String first = "addxp " + playerName + " " + skill + " " + xp;
-        if (dispatchAllowed(first)) return true;
-        return dispatchAllowed("mcmmo addxp " + playerName + " " + skill + " " + xp);
-    }
-
-    private static boolean dispatchAllowed(String command) {
-        String normalized = br.com.pedrodalben.easyvip.util.CommandAllowlist.normalize(command);
-        if (normalized == null) return false;
-        try {
-            return Bukkit.dispatchCommand(Bukkit.getConsoleSender(), normalized);
-        } catch (Throwable error) {
-            Bukkit.getLogger().warning("[KitBridge] Falha ao despachar: " + normalized);
-            return false;
+    /**
+     * /easyvip admin dailyrecord <player> <kit_diario> — reserva o resgate diário
+     * compartilhado (24h). Executado antes dos itens pelo PlayerKits 2.
+     */
+    public static String recordDailyClaim(String playerName, String dailyKit) {
+        String vipTier = McmmoBonusRules.vipTierForDailyKit(dailyKit);
+        if (vipTier == null) {
+            return PREFIX + "§cKit diário inválido: " + dailyKit;
         }
+        Player player = Bukkit.getPlayerExact(playerName);
+        if (player == null) {
+            return PREFIX + "§cO jogador " + playerName + " precisa estar online para resgatar o kit diário.";
+        }
+        UUID uuid = player.getUniqueId();
+        String activeTier = activeVipTier(uuid);
+        if (!vipTier.equals(activeTier)) {
+            return PREFIX + "§cVocê precisa de um VIP ativo para resgatar este kit.";
+        }
+        if (inCombat(player)) {
+            return PREFIX + "§cVocê está em combate e não pode resgatar o kit diário.";
+        }
+        String claimId = UUID.randomUUID().toString();
+        DailyKitLedger.Reservation reservation = DailyKitLedger.reserve(uuid, vipTier, claimId);
+        if (reservation == DailyKitLedger.Reservation.COOLDOWN) {
+            long next = DailyKitLedger.nextClaimAt(uuid);
+            long remaining = Math.max(0L, next - System.currentTimeMillis());
+            String message = PREFIX + "§cVocê já resgatou seu kit diário. Aguarde §e"
+                    + McmmoBonusRules.formatRemaining(remaining) + "§c.";
+            player.sendMessage(message);
+            return message;
+        }
+        if (reservation != DailyKitLedger.Reservation.RESERVED) {
+            String message = PREFIX + "§cNão foi possível registrar o kit diário agora. Tente novamente.";
+            player.sendMessage(message);
+            return message;
+        }
+        String message = PREFIX + "§aKit diário " + dailyKit + " resgatado! Próximo em 24 horas.";
+        player.sendMessage(message);
+        return message;
     }
 
-    /** Diagnóstico administrativo. */
+    public static String dailyInfo(UUID uuid) {
+        DailyKitLedger.Claim claim = DailyKitLedger.claim(uuid);
+        if (claim == null || claim.lastClaimAt <= 0L) {
+            return "§7Sem resgates diários registrados (disponível).";
+        }
+        long next = claim.lastClaimAt + McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
+        return "§7Último kit diário: §f" + claim.tierId + " §7em §f"
+                + FMT.format(Instant.ofEpochMilli(claim.lastClaimAt)) + " §7(Brasília). Próximo: §f"
+                + FMT.format(Instant.ofEpochMilli(next));
+    }
+
+    /** Diagnóstico administrativo do kit de ativação. */
     public static String kitInfo(UUID uuid) {
         PlayerKitHistory h = history.get(uuid.toString());
         if (h == null || h.lastClaimAt <= 0L) {
@@ -269,7 +329,7 @@ public final class KitBridge extends PlaceholderExpansion {
                 .append(" §7(Brasília). Próximo: §f")
                 .append(FMT.format(Instant.ofEpochMilli(h.lastClaimAt + KitContent.COOLDOWN_MILLIS)));
         if (!h.mcmmoGranted.isEmpty()) {
-            sb.append("\n§bmcMMO concedido: ");
+            sb.append("\n§6Histórico legado de mcMMO no kit (XP, não usado para concessão): ");
             for (var m : h.mcmmoGranted.entrySet()) {
                 sb.append(m.getKey()).append(" +").append(m.getValue()).append(" XP  ");
             }
@@ -291,7 +351,7 @@ public final class KitBridge extends PlaceholderExpansion {
 
     @Override
     public String getVersion() {
-        return "1.0.0";
+        return "1.1.0";
     }
 
     @Override
@@ -302,9 +362,28 @@ public final class KitBridge extends PlaceholderExpansion {
     @Override
     public String onPlaceholderRequest(Player player, String params) {
         if (player == null) {
-            return params.startsWith("kit_ready") ? "false" : "none";
+            return params.startsWith("kit_ready") || params.startsWith("daily_ready") ? "false" : "none";
         }
-        String key = player.getUniqueId() + "|" + params;
+        UUID uuid = player.getUniqueId();
+        // Estado de cooldown é lido direto da memória: nunca fica 5s "pronto"
+        // depois de um resgate (evita segundo kit por cache expirado).
+        switch (params) {
+            case "kit_ready":
+                return isKitReady(uuid) ? "true" : "false";
+            case "kit_next": {
+                long next = nextKitAt(uuid);
+                return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+            }
+            case "daily_ready":
+                return DailyKitLedger.isReady(uuid) ? "true" : "false";
+            case "daily_next": {
+                long next = DailyKitLedger.nextClaimAt(uuid);
+                return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+            }
+            default:
+                break;
+        }
+        String key = uuid + "|" + params;
         long now = System.currentTimeMillis();
         if (now - cacheLoadedAt > CACHE_TTL_MILLIS) {
             cache.clear();
@@ -315,17 +394,8 @@ public final class KitBridge extends PlaceholderExpansion {
 
         String value;
         switch (params) {
-            case "kit_ready" -> value = isKitReady(player.getUniqueId()) ? "true" : "false";
-            case "active_tier" -> value = activeVipTier(player.getUniqueId());
-            case "in_combat" -> value = isInCombat(player) ? "true" : "false";
-            case "kit_next" -> {
-                PlayerKitHistory h = history.get(player.getUniqueId().toString());
-                if (h == null || h.lastClaimAt <= 0L || isKitReady(player.getUniqueId())) {
-                    value = "agora";
-                } else {
-                    value = FMT.format(Instant.ofEpochMilli(h.lastClaimAt + KitContent.COOLDOWN_MILLIS));
-                }
-            }
+            case "active_tier" -> value = activeVipTier(uuid);
+            case "in_combat" -> value = inCombat(player) ? "true" : "false";
             default -> value = null;
         }
         if (value != null) cache.put(key, value);

@@ -8,21 +8,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Contrato da ponte PlayerKits 2 (fase 4): cooldown global + mcMMO diferencial. */
+/** Contrato da ponte PlayerKits 2 + bônus de mcMMO em XP (etapa 8). */
 class KitContentTest {
 
     @Test
-    void mcmmoXpTargetsMatchMatrix() {
-        assertEquals(25_000, KitContent.mcmmoXpTarget("vip_estelar").values().stream().mapToInt(Integer::intValue).sum());
-        assertEquals(75_000, KitContent.mcmmoXpTarget("vip_cosmico").values().stream().mapToInt(Integer::intValue).sum());
-        assertEquals(150_000, KitContent.mcmmoXpTarget("vip_bigbang").values().stream().mapToInt(Integer::intValue).sum());
-        assertTrue(KitContent.mcmmoXpTarget("vip_desconhecido").isEmpty());
+    void mcmmoBonusXpMatchesDecision() {
+        assertEquals(20_000, KitContent.mcmmoBonusXp("vip_estelar").get("Mining"));
+        assertEquals(40_000, KitContent.mcmmoBonusXp("vip_cosmico").get("Mining"));
+        assertEquals(80_000, KitContent.mcmmoBonusXp("vip_bigbang").get("Mining"));
+        assertEquals(5, KitContent.mcmmoBonusXp("vip_bigbang").size());
+        assertTrue(KitContent.mcmmoBonusXp("vip_desconhecido").isEmpty());
     }
 
     @Test
-    void cooldownIsThirtyDays() {
+    void cooldownsAreCorrect() {
         assertEquals(30L * 24 * 60 * 60 * 1000, KitContent.COOLDOWN_MILLIS);
         assertEquals(2592000L, KitContent.COOLDOWN_SECONDS);
+        assertEquals(24L * 60 * 60 * 1000, KitContent.DAILY_COOLDOWN_MILLIS);
     }
 
     @Test

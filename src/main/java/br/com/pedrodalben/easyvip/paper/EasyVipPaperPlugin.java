@@ -173,7 +173,11 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
             return;
         }
 
-        // Fase 4: ponte PlayerKits 2 (gate %easyvip_*% + registro + mcMMO diferencial)
+        // Etapa 8: histórico permanente de mcMMO + cooldown diário compartilhado.
+        // Deve rodar DEPOIS da persistência (SQL pronto) e ANTES do KitBridge (PAPI).
+        br.com.pedrodalben.easyvip.reward.VipRewardService.init(dataDir);
+
+        // Fase 4: ponte PlayerKits 2 (gate %easyvip_*% + registro dos kits)
         br.com.pedrodalben.easyvip.kit.KitBridge.initialize(this, dataDir);
 
         EasyVipApi legacyApi = LegacyVipCapabilityBridge.create(
@@ -245,6 +249,8 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
 
         // 6. Register listeners
         getServer().getPluginManager().registerEvents(new PlayerListener(this, cachedEntitlementApi), this);
+        getServer().getPluginManager().registerEvents(
+                new br.com.pedrodalben.easyvip.reward.VipRewardListener(this), this);
 
         // 7. Start background services
         ExpirationService.start(this);

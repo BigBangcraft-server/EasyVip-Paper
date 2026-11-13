@@ -20,3 +20,9 @@ dependencies:
     Vault:
       load: BEFORE
       required: false
+    mcMMO:
+      load: BEFORE
+      required: false
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
