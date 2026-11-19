@@ -251,10 +251,29 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new PlayerListener(this, cachedEntitlementApi), this);
         getServer().getPluginManager().registerEvents(
                 new br.com.pedrodalben.easyvip.reward.VipRewardListener(this), this);
+        getServer().getPluginManager().registerEvents(
+                new br.com.pedrodalben.easyvip.reward.KitClaimGuard(), this);
 
         // 7. Start background services
         ExpirationService.start(this);
         WebStoreFulfillmentService.start(dataDir);
+        br.com.pedrodalben.easyvip.webstore.ShopService.start(() -> getServer().getGlobalRegionScheduler().execute(this,
+                () -> getServer().getOnlinePlayers().forEach(br.com.pedrodalben.easyvip.command.ShopCommands::observe)));
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (!WebStoreSyncService.isEnabled()) return;
+            for (var player : Bukkit.getOfflinePlayers()) {
+                if (player.getName() != null && player.hasPlayedBefore()) {
+                    WebStoreSyncService.syncPlayer(player.getUniqueId(), player.getName(), null);
+                }
+            }
+            for (var player : Bukkit.getOnlinePlayers()) {
+                PersistenceManager.getPlayerVipsAsync(player.getUniqueId()).thenAccept(registry -> {
+                    if (registry != null && registry.getVips().values().stream().anyMatch(vip -> !vip.isExpired() && vip.isPendingActivateActions())) {
+                        br.com.pedrodalben.easyvip.service.VipService.handlePlayerJoinAsync(this, player);
+                    }
+                });
+            }
+        }, 100L, 600L);
 
         // 8. Log integrations
         if (PermissionBridge.isLuckPermsPresent() && EasyVipConfig.integrations.luckpermsEnabled) {
@@ -272,6 +291,7 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
     public void onDisable() {
         getLogger().info("Disabling EasyVip...");
 
+        br.com.pedrodalben.easyvip.webstore.ShopService.stop();
         WebStoreFulfillmentService.stop();
         WebStoreSyncService.stop();
         ExpirationService.stop();

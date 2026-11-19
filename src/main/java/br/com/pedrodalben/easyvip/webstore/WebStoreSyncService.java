@@ -187,7 +187,7 @@ public final class WebStoreSyncService {
                 : new RuntimeException("Sync failed after " + maxAttempts + " tentativas");
     }
 
-    private static String buildSyncPayload(UUID uuid, String username, String ipAddress) {
+    static String buildSyncPayload(UUID uuid, String username, String ipAddress) {
         String serverId = resolveServerId();
         String canonicalUsername = username == null ? "" : username.toLowerCase(Locale.ROOT);
         StringBuilder json = new StringBuilder();
@@ -200,6 +200,25 @@ public final class WebStoreSyncService {
         if (ipAddress != null && !ipAddress.isBlank()) {
             json.append(",\n  \"ip_address\": \"").append(escapeJson(ipAddress)).append("\"");
         }
+        var registry = PersistenceManager.getPlayerVips(uuid);
+        var state = new com.google.gson.JsonObject();
+        var highest = registry == null ? null : registry.getVips().values().stream()
+                .filter(vip -> !vip.isExpired() && EasyVipConfig.tiers.list.containsKey(vip.getTierId()))
+                .max(java.util.Comparator.comparingInt(vip -> EasyVipConfig.tiers.list.get(vip.getTierId()).priority)).orElse(null);
+        state.addProperty("tier_id", highest == null ? "" : highest.getTierId());
+        state.addProperty("priority", highest == null ? 0 : EasyVipConfig.tiers.list.get(highest.getTierId()).priority);
+        state.addProperty("expires_at", highest == null ? 0 : highest.getExpiryTime() == -1 ? -1 : highest.getExpiryTime() / 1000);
+        state.addProperty("pending_activation", highest != null && highest.isPendingActivateActions());
+        int targetXp = highest == null ? 0 : EasyVipConfig.tiers.list.get(highest.getTierId()).mcmmoXp;
+        var totals = br.com.pedrodalben.easyvip.reward.McmmoGrantStore.appliedXp(uuid);
+        var skills = targetXp > 0 ? br.com.pedrodalben.easyvip.reward.McmmoApi.eligibleSkills() : java.util.List.<String>of();
+        boolean allApplied = targetXp > 0 && !skills.isEmpty() && skills.stream().allMatch(skill ->
+                totals.getOrDefault(br.com.pedrodalben.easyvip.reward.McmmoBonusRules.canonicalSkill(skill), 0) >= targetXp);
+        state.addProperty("rewards_status", br.com.pedrodalben.easyvip.reward.McmmoGrantStore.hasUnresolved(uuid)
+                ? "manual_review" : allApplied ? "applied" : "pending");
+        state.addProperty("activation_kit_status", highest == null ? "unavailable" :
+                br.com.pedrodalben.easyvip.reward.ActivationKitLedger.isClaimed(uuid, highest.getTierId()) ? "claimed" : "available");
+        json.append(",\n  \"vip_state\": ").append(state);
         json.append("\n}");
         return json.toString();
     }

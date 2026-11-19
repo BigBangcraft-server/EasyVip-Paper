@@ -55,12 +55,6 @@ public final class KitBridge extends PlaceholderExpansion {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZONE);
     private static final long CACHE_TTL_MILLIS = 5_000L;
 
-    /** Nome do kit de ativação no PlayerKits 2 por tier (constante, nunca input). */
-    private static final Map<String, String> ACTIVATION_KIT_BY_TIER = Map.of(
-            "vip_estelar", "vip_estelar",
-            "vip_cosmico", "vip_cosmico",
-            "vip_bigbang", "vip_bigbang");
-
     private static final Object HISTORY_LOCK = new Object();
     private static Path dataFile;
     private static final Map<String, PlayerKitHistory> history = new ConcurrentHashMap<>();
@@ -84,6 +78,7 @@ public final class KitBridge extends PlaceholderExpansion {
     public static boolean initialize(org.bukkit.plugin.Plugin owner, Path dataDir) {
         dataFile = dataDir.resolve("kit_history.json");
         load();
+        br.com.pedrodalben.easyvip.reward.ActivationKitLedger.init(dataDir, dataFile);
         try {
             if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
                 new KitBridge().register();
@@ -204,49 +199,205 @@ public final class KitBridge extends PlaceholderExpansion {
         return new LegacyGrantView(h.tierId, h.lastClaimAt, Map.copyOf(h.mcmmoGranted));
     }
 
-    /** True quando o jogador já recebeu o kit de ativação alguma vez. */
+    /** Histórico legado (kit_history.json) — usado apenas na migração. */
     public static boolean hasEverClaimed(UUID uuid) {
         PlayerKitHistory h = history.get(uuid.toString());
         return h != null && h.lastClaimAt > 0L;
     }
 
+    /** True quando o kit do tier ativo nunca foi entregue (Etapa 9: uma vez por tier). */
+    public static boolean activationReady(UUID uuid) {
+        String active = activeVipTier(uuid);
+        if (!br.com.pedrodalben.easyvip.reward.McmmoBonusRules.isKitTier(active)) {
+            return false;
+        }
+        var tier = EasyVipConfig.tiers.list.get(active);
+        if (!tier.commands.activate.isEmpty() && tier.activationMinFreeSlots > 0) return false;
+        if (br.com.pedrodalben.easyvip.reward.ActivationKitLedger.isClaimed(uuid, active)) {
+            return false;
+        }
+        // Downgrade não libera kit de tier inferior se o jogador já recebeu um superior.
+        int activePriority = br.com.pedrodalben.easyvip.reward.McmmoBonusRules.priorityOf(active);
+        for (String claimed : br.com.pedrodalben.easyvip.reward.ActivationKitLedger.claimedTiers(uuid)) {
+            if (br.com.pedrodalben.easyvip.reward.McmmoBonusRules.priorityOf(claimed) > activePriority) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static String activationStatus(UUID uuid) {
+        String active = activeVipTier(uuid);
+        if (!br.com.pedrodalben.easyvip.reward.McmmoBonusRules.isKitTier(active)) {
+            return "sem VIP";
+        }
+        return br.com.pedrodalben.easyvip.reward.ActivationKitLedger.isClaimed(uuid, active)
+                ? "recebido" : "disponível";
+    }
+
+    private static int freeStorageSlots(Player player) {
+        int free = 0;
+        for (var stack : player.getInventory().getStorageContents()) {
+            if (stack == null || stack.getType().isAir()) {
+                free++;
+            }
+        }
+        return free;
+    }
+
     /**
-     * Entrega automática do kit de ativação na primeira ativação elegível.
-     *
-     * Usa o comando nativo `/kit give` do PlayerKits 2 (mesma entrega, mesmos
-     * itens, checagem de espaço e auto_armor). Só entrega quando o jogador
-     * NUNCA recebeu o kit (lastClaimAt == 0), o tier ativo confere e ele está
-     * online e fora de combate. O `kitrecord` da ação do PK2 grava o cooldown
-     * de 30 dias; upgrades/renovações seguintes não entregam de novo.
+     * Entrega o kit de ativação do tier UMA vez por jogador (histórico por tier).
+     * Exige 36 slots livres (o kit ocupa os 36 do inventário principal/hotbar),
+     * fora de combate. Usa a API do PlayerKits 2 com fromCommand=false para
+     * marcar o one_time nativo e rodar a ação `activationrecord`.
      */
     public static boolean deliverActivationKit(Player player, String tierId) {
+        return deliverActivationKit(player, tierId, true);
+    }
+
+    /**
+     * requireActive=false é usado pelo `vipreward` (tier que acabou de ser
+     * ativado, mesmo que outro tier superior também esteja ativo).
+     */
+    public static boolean deliverActivationKit(Player player, String tierId, boolean requireActive) {
         if (player == null || !player.isOnline() || tierId == null) {
             return false;
         }
-        String kitName = ACTIVATION_KIT_BY_TIER.get(tierId);
+        String kitName = br.com.pedrodalben.easyvip.reward.McmmoBonusRules.activationKit(tierId);
         if (kitName == null) {
             return false;
         }
         UUID uuid = player.getUniqueId();
-        if (hasEverClaimed(uuid)) {
+        if (br.com.pedrodalben.easyvip.reward.ActivationKitLedger.isClaimed(uuid, tierId)) {
             return false;
         }
-        if (!tierId.equals(activeVipTier(uuid))) {
+        if (requireActive && !tierId.equals(activeVipTier(uuid))) {
             return false;
         }
         if (inCombat(player)) {
-            player.sendMessage(PREFIX + "§eSeu kit de ativação está disponível. "
-                    + "Resgate com §f/kit§e quando sair do combate.");
+            player.sendMessage(PREFIX + "§cVocê não pode resgatar kits durante o combate.");
             return false;
+        }
+        int required = activationKitSize(kitName);
+        int free = freeStorageSlots(player);
+        if (required > 0 && free < required) {
+            player.sendMessage(PREFIX + "§eLibere §f" + (required - free)
+                    + " espaços§e do inventário (o kit ocupa §f" + required
+                    + "§e slots) e use §f/kit§e.");
+            return false;
+        }
+        // Caminho nativo do PlayerKits 2. A ação  só marca o
+        // histórico depois da checagem de espaço; se o comando não entregar,
+        // o ledger continua disponível para nova tentativa.
+        boolean delivered = Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
+                "kit give " + kitName + " " + player.getName());
+        if (delivered) {
+            delivered = br.com.pedrodalben.easyvip.reward.ActivationKitLedger
+                    .isClaimed(uuid, tierId);
+        }
+        if (delivered) {
+            br.com.pedrodalben.easyvip.reward.ActivationKitLedger.markClaimed(uuid, tierId,
+                    "activation_delivery", null);
+        } else {
+            player.sendMessage(PREFIX + "§cNão foi possível entregar o kit agora. "
+                    + "Libere espaço e use §f/kit§c.");
+        }
+        return delivered;
+    }
+
+    /** Quantidade de itens do kit no PlayerKits 2 (-1 se indisponível). */
+    private static int activationKitSize(String kitName) {
+        var plugin = Bukkit.getPluginManager().getPlugin("PlayerKits2");
+        if (plugin == null) {
+            return -1;
         }
         try {
-            return Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
-                    "kit give " + kitName + " " + player.getName());
+            Object kitsManager = plugin.getClass().getMethod("getKitsManager").invoke(plugin);
+            Object kit = kitsManager.getClass().getMethod("getKitByName", String.class)
+                    .invoke(kitsManager, kitName);
+            if (kit == null) {
+                return -1;
+            }
+            Object items = kit.getClass().getMethod("getItems").invoke(kit);
+            return items instanceof java.util.List<?> list ? list.size() : -1;
         } catch (Throwable error) {
-            Bukkit.getLogger().warning("[KitBridge] Falha ao entregar kit " + kitName
-                    + " para " + player.getName() + ": " + error.getClass().getSimpleName());
-            return false;
+            return -1;
         }
+    }
+
+    /**
+     * @return TRUE entregue, FALSE recusado pelo PK2, null API indisponível.
+     */
+    private static Boolean giveActivationViaApi(Player player, String kitName) {
+        var plugin = Bukkit.getPluginManager().getPlugin("PlayerKits2");
+        if (plugin == null) {
+            return null;
+        }
+        try {
+            ClassLoader loader = plugin.getClass().getClassLoader();
+            Object kitsManager = plugin.getClass().getMethod("getKitsManager").invoke(plugin);
+            Class<?> instructionsClass = Class.forName(
+                    "pk.ajneb97.model.internal.GiveKitInstructions", true, loader);
+            Object instructions = instructionsClass
+                    .getConstructor(boolean.class, boolean.class, boolean.class, boolean.class)
+                    .newInstance(false, true, true, false);
+            var giveKit = kitsManager.getClass().getMethod("giveKit", Player.class, String.class,
+                    instructionsClass);
+            Object result = giveKit.invoke(kitsManager, player, kitName, instructions);
+            if (result == null) {
+                return Boolean.FALSE;
+            }
+            Object isError = result.getClass().getMethod("isError").invoke(result);
+            boolean error = isError instanceof Boolean value && value;
+            if (error) {
+                Object message = result.getClass().getMethod("getMessage").invoke(result);
+                Bukkit.getLogger().warning("[KitBridge] PlayerKits recusou " + kitName
+                        + " para " + player.getName() + ": " + message);
+                return Boolean.FALSE;
+            }
+            return Boolean.TRUE;
+        } catch (ClassNotFoundException | NoSuchMethodException error) {
+            Bukkit.getLogger().warning("[KitBridge] API do PlayerKits indisponível para " + kitName
+                    + ": " + error.getClass().getSimpleName());
+            return null;
+        } catch (Throwable error) {
+            Bukkit.getLogger().warning("[KitBridge] Falha na API do PlayerKits para " + kitName
+                    + ": " + error.getClass().getSimpleName());
+            return Boolean.FALSE;
+        }
+    }
+
+    /** Ação `activationrecord` do PlayerKits 2 (antes dos itens). */
+    public static String recordActivationClaim(String playerName, String tierId) {
+        if (!br.com.pedrodalben.easyvip.reward.McmmoBonusRules.isKitTier(tierId)) {
+            return PREFIX + "§cTier inválido: " + tierId;
+        }
+        Player player = Bukkit.getPlayerExact(playerName);
+        if (player == null) {
+            return PREFIX + "§cO jogador " + playerName + " precisa estar online.";
+        }
+        UUID uuid = player.getUniqueId();
+        String active = activeVipTier(uuid);
+        if (!tierId.equals(active)) {
+            Bukkit.getLogger().warning("[KitBridge] activationrecord " + tierId
+                    + " com tier ativo " + active + " para " + playerName + " — registrando.");
+        }
+        br.com.pedrodalben.easyvip.reward.ActivationKitLedger.markClaimed(uuid, tierId,
+                "playerkit_claim", null);
+        String message = PREFIX + "§aKit de ativação " + tierId + " registrado.";
+        player.sendMessage(message);
+        return message;
+    }
+
+    public static String activationInfo(UUID uuid) {
+        if (uuid == null) {
+            return "§7Sem dados.";
+        }
+        var claimed = br.com.pedrodalben.easyvip.reward.ActivationKitLedger.claimedTiers(uuid);
+        return "§7Kits de ativação recebidos: §f"
+                + (claimed.isEmpty() ? "nenhum" : String.join(", ", claimed))
+                + " §7| tier ativo: §f" + activeVipTier(uuid)
+                + " §7| situação: §f" + activationStatus(uuid);
     }
 
     public static String activeVipTier(UUID uuid) {
@@ -263,7 +414,7 @@ public final class KitBridge extends PlaceholderExpansion {
                 if (entry.getExpiryTime() != -1 && entry.getExpiryTime() <= now) continue;
                 var def = EasyVipConfig.tiers.list.get(entry.getTierId());
                 if (def == null) continue;
-                if (!KitContent.KIT_TIERS.contains(entry.getTierId())) continue;
+                if (!br.com.pedrodalben.easyvip.reward.McmmoBonusRules.isKitTier(entry.getTierId())) continue;
                 if (def.priority > bestPriority) {
                     bestPriority = def.priority;
                     best = entry.getTierId();
@@ -291,7 +442,7 @@ public final class KitBridge extends PlaceholderExpansion {
 
     /** /easyvip admin kitrecord <player> <tier> — registra o kit de ATIVAÇÃO (sem mcMMO). */
     public static String recordClaim(String playerName, String tierId) {
-        if (!KitContent.KIT_TIERS.contains(tierId)) {
+        if (!br.com.pedrodalben.easyvip.reward.McmmoBonusRules.isKitTier(tierId)) {
             return PREFIX + "§cTier inválido: " + tierId;
         }
         Player player = Bukkit.getPlayerExact(playerName);
@@ -371,7 +522,7 @@ public final class KitBridge extends PlaceholderExpansion {
         if (claim == null || claim.lastClaimAt <= 0L) {
             return "§7Sem resgates diários registrados (disponível).";
         }
-        long next = claim.lastClaimAt + McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
+        long next = claim.lastClaimAt + McmmoBonusRules.dailyCooldownMillis();
         return "§7Último kit diário: §f" + claim.tierId + " §7em §f"
                 + FMT.format(Instant.ofEpochMilli(claim.lastClaimAt)) + " §7(Brasília). Próximo: §f"
                 + FMT.format(Instant.ofEpochMilli(next));
@@ -421,9 +572,19 @@ public final class KitBridge extends PlaceholderExpansion {
     @Override
     public String onPlaceholderRequest(Player player, String params) {
         if (player == null) {
-            return params.startsWith("kit_ready") || params.startsWith("daily_ready") ? "false" : "none";
+            if (params.startsWith("kit_ready") || params.startsWith("daily_ready")
+                    || params.startsWith("activation_ready")) {
+                return "false";
+            }
+            if (params.startsWith("activation_status")) {
+                return "sem VIP";
+            }
+            return "none";
         }
         UUID uuid = player.getUniqueId();
+        if (params.startsWith("shop_")) {
+            return br.com.pedrodalben.easyvip.webstore.ShopService.menuValue(uuid, params.substring("shop_".length()));
+        }
         // Estado de cooldown é lido direto da memória: nunca fica 5s "pronto"
         // depois de um resgate (evita segundo kit por cache expirado).
         switch (params) {
@@ -433,6 +594,10 @@ public final class KitBridge extends PlaceholderExpansion {
                 long next = nextKitAt(uuid);
                 return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
             }
+            case "activation_ready":
+                return activationReady(uuid) ? "true" : "false";
+            case "activation_status":
+                return activationStatus(uuid);
             case "daily_ready":
                 return DailyKitLedger.isReady(uuid) ? "true" : "false";
             case "daily_next": {

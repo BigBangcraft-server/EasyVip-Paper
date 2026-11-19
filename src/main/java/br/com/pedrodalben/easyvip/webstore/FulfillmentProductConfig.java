@@ -3,6 +3,7 @@ package br.com.pedrodalben.easyvip.webstore;
 public final class FulfillmentProductConfig {
 
     public String sku;
+    public boolean shopEnabled = false;
     public String type;
     public String kind;
     public String tierId;
@@ -11,6 +12,7 @@ public final class FulfillmentProductConfig {
     public int maxUses = 1;
     public String expiresAfter;
     public boolean bindToPlayer = true;
+    public boolean autoActivate = false;
 
     public String normalizedType() {
         if (type != null && !type.isBlank()) {

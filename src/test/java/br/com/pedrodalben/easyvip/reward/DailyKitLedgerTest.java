@@ -19,6 +19,7 @@ class DailyKitLedgerTest {
 
     @BeforeEach
     void setup() {
+        br.com.pedrodalben.easyvip.config.EasyVipConfig.tiers.defaults.dailyCooldownSeconds = 86_400;
         DailyKitLedger.resetForTests(dir);
         DailyKitLedger.clearCacheForTests();
     }
@@ -59,12 +60,12 @@ class DailyKitLedgerTest {
     void cooldownExpiresAfterTwentyFourHours() {
         UUID uuid = UUID.randomUUID();
         DailyKitLedger.putForTests(uuid,
-                System.currentTimeMillis() - McmmoBonusRules.DAILY_COOLDOWN_MILLIS + 60_000L,
+                System.currentTimeMillis() - McmmoBonusRules.dailyCooldownMillis() + 60_000L,
                 "vip_cosmico", "old");
         assertFalse(DailyKitLedger.isReady(uuid));
 
         DailyKitLedger.putForTests(uuid,
-                System.currentTimeMillis() - McmmoBonusRules.DAILY_COOLDOWN_MILLIS - 1_000L,
+                System.currentTimeMillis() - McmmoBonusRules.dailyCooldownMillis() - 1_000L,
                 "vip_cosmico", "old");
         assertTrue(DailyKitLedger.isReady(uuid));
         assertEquals(DailyKitLedger.Reservation.RESERVED,

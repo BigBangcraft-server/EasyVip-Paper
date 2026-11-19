@@ -92,6 +92,12 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
             return executeLink(sender);
         }
 
+        if ((rawArgs.length == 0 && EasyVipConfig.webstore.shopEnabled) || (rawArgs.length > 0 && !EasyVipConfig.webstore.resolveShopCommand(rawArgs[0]).isEmpty())) {
+            if (!checkPermission(sender, "easyvip.use")) return true;
+            if (!(sender instanceof Player player)) { TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("players_only")); return true; }
+            return ShopCommands.execute(player, rawArgs);
+        }
+
         // /easyvip
         List<String> args = parseArguments(rawArgs);
         if (args.isEmpty()) {
@@ -216,6 +222,14 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
         TextUtil.sendMessage(sender, "§7- §f/easyvip variant choose <package> <variant> §8- §7" + EasyVipConfig.localized("choose a variant", "escolher variante"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip variant pending [player] §8- §7" + EasyVipConfig.localized("view pending variants", "ver variantes pendentes"));
         TextUtil.sendMessage(sender, "§7- §f/easyvip time [player] §8- §7" + EasyVipConfig.localized("alias for info", "alias de info"));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.comprar", "command", EasyVipConfig.webstore.shopCommand("comprar")));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.email", "command", EasyVipConfig.webstore.shopCommand("email")));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.confirmar", "command", EasyVipConfig.webstore.shopCommand("confirmar")));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.compras", "command", EasyVipConfig.webstore.shopCommand("compras")));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.codigo", "command", EasyVipConfig.webstore.shopCommand("codigo")));
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.ativar", "command", EasyVipConfig.webstore.shopCommand("ativar")));
+
+        TextUtil.sendMessage(sender, br.com.pedrodalben.easyvip.webstore.ShopMessages.message("help.voltar", "command", EasyVipConfig.webstore.shopCommand("voltar")));
 
         if (PermissionBridge.hasPermission(sender, "easyvip.admin")) {
             TextUtil.sendMessage(sender, "§7- §f/easyvip admin ... §8- §7" + EasyVipConfig.localized("administrative commands", "comandos administrativos"));
@@ -786,6 +800,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
             EasyVipConfig.loadAll();
             ExpirationService.reload(plugin);
             WebStoreFulfillmentService.reload(plugin.getDataFolder().toPath());
+                br.com.pedrodalben.easyvip.webstore.ShopService.reload();
             TextUtil.sendMessage(sender, ActionExecutor.resolvePlaceholders(EasyVipConfig.messages.prefix + EasyVipConfig.messages.reloadSuccess, new HashMap<>()));
             return true;
         } catch (Exception e) {
@@ -1096,6 +1111,25 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 }
                 return true;
             }
+            case "reset": {
+                if (args.size() < 2) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo reset <player>");
+                    return true;
+                }
+                UUID uuid = resolveUuid(args.get(1));
+                if (uuid == null) {
+                    TextUtil.sendMessage(sender, "§cJogador não encontrado.");
+                    return true;
+                }
+                int removed = McmmoGrantStore.clearPlayer(uuid);
+                PersistenceManager.log(sender.getName(), "mcmmo_reset",
+                        "player=" + args.get(1) + " rows=" + removed);
+                TextUtil.sendMessage(sender, "§eHistórico mcMMO de §f" + args.get(1)
+                        + " §elinha(s) removida(s): §f" + removed
+                        + "§e. Use apenas para teste/compensação.");
+                return true;
+            }
+
             case "regrant": {
                 if (args.size() < 3) {
                     TextUtil.sendMessage(sender, "§cUso: /easyvip admin mcmmo regrant <player> <tier>");
@@ -1147,12 +1181,12 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                     return true;
                 }
                 String skill = args.get(2);
-                String skillMatch = McmmoBonusRules.SKILLS.stream()
+                String skillMatch = br.com.pedrodalben.easyvip.reward.McmmoApi.eligibleSkills().stream()
                         .filter(value -> value.equalsIgnoreCase(skill))
                         .findFirst().orElse(null);
                 if (skillMatch == null) {
                     TextUtil.sendMessage(sender, "§cHabilidade inválida. Use: "
-                            + String.join(", ", McmmoBonusRules.SKILLS));
+                            + String.join(", ", br.com.pedrodalben.easyvip.reward.McmmoApi.eligibleSkills()));
                     return true;
                 }
                 String verdict = args.get(3).toLowerCase(Locale.ROOT);
@@ -1263,6 +1297,49 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                 return true;
             }
 
+            case "activationrecord": {
+                if (args.size() < 3) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin activationrecord <player> <tier>");
+                    return true;
+                }
+                TextUtil.sendMessage(sender, KitBridge.recordActivationClaim(args.get(1), args.get(2)));
+                return true;
+            }
+
+            case "activationinfo": {
+                if (args.size() < 2) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin activationinfo <player>");
+                    return true;
+                }
+                UUID uuid = resolveUuid(args.get(1));
+                if (uuid == null) {
+                    TextUtil.sendMessage(sender, "§cJogador não encontrado.");
+                    return true;
+                }
+                TextUtil.sendMessage(sender, KitBridge.activationInfo(uuid));
+                return true;
+            }
+
+            case "activationreset": {
+                if (args.size() < 3) {
+                    TextUtil.sendMessage(sender, "§cUso: /easyvip admin activationreset <player> <tier>");
+                    return true;
+                }
+                UUID uuid = resolveUuid(args.get(1));
+                if (uuid == null) {
+                    TextUtil.sendMessage(sender, "§cJogador não encontrado.");
+                    return true;
+                }
+                boolean ok = br.com.pedrodalben.easyvip.reward.ActivationKitLedger
+                        .reset(uuid, args.get(2));
+                PersistenceManager.log(sender.getName(), "activation_kit_reset",
+                        "player=" + args.get(1) + " tier=" + args.get(2) + " ok=" + ok);
+                TextUtil.sendMessage(sender, ok
+                        ? "§aHistórico do kit de ativação liberado para §f" + args.get(1) + "§a."
+                        : "§cNão foi possível liberar o histórico.");
+                return true;
+            }
+
             case "vipreward": {
                 if (args.size() < 3) {
                     TextUtil.sendMessage(sender, "§cUso: /easyvip admin vipreward <player> <tier>");
@@ -1288,7 +1365,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                         TextUtil.sendMessage(target, bonusMessage);
                         McmmoGrantStore.markNotified(uuid);
                     }
-                    kitDelivered = KitBridge.deliverActivationKit(target, tier);
+                    kitDelivered = KitBridge.deliverActivationKit(target, tier, false);
                 }
                 PersistenceManager.log(sender.getName(), "vip_activation_reward",
                         "player=" + args.get(1) + " uuid=" + uuid + " tier=" + tier
@@ -2002,12 +2079,13 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
         }
 
         // /easyvip
-        if (args.length == 1) {
+        if (args.length <= 1) {
             List<String> base = new ArrayList<>(List.of("use", "confirm", "info", "time", "select", "variant", "help"));
+            base.addAll(EasyVipConfig.webstore.shopCommandNames());
             if (PermissionBridge.hasPermission(sender, "easyvip.admin")) {
                 base.addAll(List.of("admin", "network", "createvip", "savevipactivation", "active", "key", "package", "reload", "config"));
             }
-            return filterMatches(base, args[0]);
+            return filterMatches(base, args.length == 0 ? "" : args[0]);
         }
 
         String sub = args[0].toLowerCase(Locale.ROOT);
@@ -2079,7 +2157,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
 
         if (sub.equals("admin")) {
             if (args.length == 2) {
-                return filterMatches(List.of("addvip", "addfakevip", "removevip", "generate", "givepackage", "giveitemkey", "audit", "webstore", "savevipactivation", "kitinfo", "kitrecord", "dailyinfo", "dailyrecord", "dailyreset", "mcmmo", "vipreward"), args[1]);
+                return filterMatches(List.of("addvip", "addfakevip", "removevip", "generate", "givepackage", "giveitemkey", "audit", "webstore", "savevipactivation", "kitinfo", "kitrecord", "dailyinfo", "dailyrecord", "dailyreset", "mcmmo", "vipreward", "activationrecord", "activationinfo", "activationreset"), args[1]);
             }
 
             String adminSub = args[1].toLowerCase(Locale.ROOT);
@@ -2120,6 +2198,16 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                     || adminSub.equals("dailyreset")) {
                 if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
             }
+            if (adminSub.equals("activationrecord")) {
+                if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
+                if (args.length == 4) return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[3]);
+            }
+            if (adminSub.equals("activationinfo") || adminSub.equals("activationreset")) {
+                if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
+                if (args.length == 4 && adminSub.equals("activationreset")) {
+                    return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[3]);
+                }
+            }
             if (adminSub.equals("vipreward")) {
                 if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
                 if (args.length == 4) return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[3]);
@@ -2130,10 +2218,10 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
             }
             if (adminSub.equals("dailyrecord")) {
                 if (args.length == 3) return filterMatches(onlinePlayerNames(), args[2]);
-                if (args.length == 4) return filterMatches(McmmoBonusRules.DAILY_KIT_TIERS, args[3]);
+                if (args.length == 4) return filterMatches(McmmoBonusRules.dailyKitTiers(), args[3]);
             }
             if (adminSub.equals("mcmmo")) {
-                if (args.length == 3) return filterMatches(List.of("info", "grant", "regrant", "reconcile", "resolve"), args[2]);
+                if (args.length == 3) return filterMatches(List.of("info", "grant", "regrant", "reset", "reconcile", "resolve"), args[2]);
                 if (args.length == 4) return filterMatches(onlinePlayerNames(), args[3]);
                 if (args.length == 5) {
                     String mcmmoSub = args[2].toLowerCase(Locale.ROOT);
@@ -2141,7 +2229,7 @@ public final class EasyVipCommandHandler implements CommandExecutor, TabComplete
                         return filterMatches(new ArrayList<>(EasyVipConfig.tiers.list.keySet()), args[4]);
                     }
                     if (mcmmoSub.equals("resolve")) {
-                        return filterMatches(McmmoBonusRules.SKILLS, args[4]);
+                        return filterMatches(br.com.pedrodalben.easyvip.reward.McmmoApi.eligibleSkills(), args[4]);
                     }
                 }
                 if (args.length == 6 && args[2].equalsIgnoreCase("resolve")) {

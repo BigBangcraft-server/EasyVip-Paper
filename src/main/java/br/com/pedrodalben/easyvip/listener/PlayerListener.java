@@ -6,6 +6,7 @@ import br.com.pedrodalben.easyvip.config.EasyVipConfig;
 import br.com.pedrodalben.easyvip.service.KeyService;
 import br.com.pedrodalben.easyvip.service.PackageService;
 import br.com.pedrodalben.easyvip.service.VipService;
+import br.com.pedrodalben.easyvip.webstore.ShopService;
 import br.com.pedrodalben.easyvip.webstore.WebStoreSyncService;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -13,6 +14,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -31,6 +33,23 @@ public final class PlayerListener implements Listener {
     public PlayerListener(Plugin plugin, CachedEntitlementApi api) {
         this.plugin = plugin;
         this.api = api;
+    }
+
+    @org.bukkit.event.EventHandler
+    public void onShopPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        ShopService.forget(event.getPlayer().getUniqueId());
+    }
+
+    // Paper fires the legacy event before the modern event and the installed chat formatter.
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onShopEmail(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        Runnable capture = ShopService.chatEmail(player.getUniqueId(), event.getMessage());
+        if (capture == null) return;
+        event.setCancelled(true);
+        event.setMessage("");
+        runOnPlayerThread(player, capture);
     }
 
     @EventHandler(priority = EventPriority.NORMAL)

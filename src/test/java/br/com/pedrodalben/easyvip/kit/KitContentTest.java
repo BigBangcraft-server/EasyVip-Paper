@@ -4,27 +4,26 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import br.com.pedrodalben.easyvip.config.EasyVipConfig;
+import br.com.pedrodalben.easyvip.reward.McmmoBonusRules;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Contrato da ponte PlayerKits 2 + bônus de mcMMO em XP (etapa 8). */
+/** Contrato da ponte PlayerKits 2 + cooldowns (etapa 9). */
 class KitContentTest {
 
     @Test
-    void mcmmoBonusXpMatchesDecision() {
-        assertEquals(20_000, KitContent.mcmmoBonusXp("vip_estelar").get("Mining"));
-        assertEquals(40_000, KitContent.mcmmoBonusXp("vip_cosmico").get("Mining"));
-        assertEquals(80_000, KitContent.mcmmoBonusXp("vip_bigbang").get("Mining"));
-        assertEquals(5, KitContent.mcmmoBonusXp("vip_bigbang").size());
-        assertTrue(KitContent.mcmmoBonusXp("vip_desconhecido").isEmpty());
+    void legacyCooldownIsThirtyDays() {
+        assertEquals(30L * 24 * 60 * 60 * 1000, KitContent.COOLDOWN_MILLIS);
+        assertEquals(2592000L, KitContent.COOLDOWN_SECONDS);
     }
 
     @Test
-    void cooldownsAreCorrect() {
-        assertEquals(30L * 24 * 60 * 60 * 1000, KitContent.COOLDOWN_MILLIS);
-        assertEquals(2592000L, KitContent.COOLDOWN_SECONDS);
-        assertEquals(24L * 60 * 60 * 1000, KitContent.DAILY_COOLDOWN_MILLIS);
+    void dailyCooldownComesFromConfig() {
+        EasyVipConfig.tiers.defaults.dailyCooldownSeconds = 86_400;
+        assertEquals(24L * 60 * 60 * 1000, McmmoBonusRules.dailyCooldownMillis());
     }
 
     @Test
@@ -45,7 +44,7 @@ class KitContentTest {
     }
 
     @Test
-    void kitReadyHonorsCooldown() {
+    void legacyKitReadyHonorsCooldown() {
         var h = new KitBridge.PlayerKitHistory();
         h.tierId = "vip_estelar";
         h.lastClaimAt = System.currentTimeMillis() - (KitContent.COOLDOWN_MILLIS - 1000);

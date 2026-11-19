@@ -1,0 +1,102 @@
+menu_title: '&5&lBigBangCraft &8| &fLoja VIP'
+size: 45
+items:
+  border:
+    material: BLACK_STAINED_GLASS_PANE
+    slots: [0, 1, 2, 3, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 37, 39, 40, 41, 43, 44]
+    display_name: '&8 '
+  title:
+    material: NETHER_STAR
+    slot: 4
+    display_name: '&d&lVIPs do Survival'
+    lore:
+      - '&7Passe o cursor para ver benefícios e kits.'
+      - '&7O prazo de cada VIP é independente.'
+  estelar:
+    material: GOLDEN_CHESTPLATE
+    slot: 20
+    display_name: '&e&lVIP Estelar'
+    lore:
+      - '&f%easyvip_shop_price_survival-vip-estelar-30d% &8• &7%easyvip_shop_duration_survival-vip-estelar-30d%'
+      - ''
+      - '&eBenefícios'
+      - '&7Tag Estelar, nick colorido e 5 homes'
+      - '&7+%easyvip_shop_xp_survival-vip-estelar-30d% XP mcMMO nas habilidades elegíveis'
+      - ''
+      - '&eKit de ativação &8• &7Diamante Proteção II'
+      - '&7Armadura, ferramentas e recursos'
+      - '&eKit diário &8• &7Comida, maçãs e Cura II'
+      - ''
+      - '&aClique para comprar'
+    view_requirement:
+      requirements:
+        available:
+          type: string equals
+          input: '%easyvip_shop_available_survival-vip-estelar-30d%'
+          output: 'true'
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_menu% survival-vip-estelar-30d'
+  cosmico:
+    material: DIAMOND_CHESTPLATE
+    slot: 22
+    display_name: '&b&lVIP Cósmico'
+    lore:
+      - '&f%easyvip_shop_price_survival-vip-cosmico-30d% &8• &7%easyvip_shop_duration_survival-vip-cosmico-30d%'
+      - ''
+      - '&bBenefícios'
+      - '&7Tag Cósmico, nick colorido e 10 homes'
+      - '&7+%easyvip_shop_xp_survival-vip-cosmico-30d% XP mcMMO nas habilidades elegíveis'
+      - ''
+      - '&bKit de ativação &8• &7Diamante Proteção IV'
+      - '&7Ferramentas de netherita, minérios e poções'
+      - '&bKit diário &8• &7Comida, maçãs e Cura II'
+      - ''
+      - '&aClique para comprar'
+    view_requirement:
+      requirements:
+        available:
+          type: string equals
+          input: '%easyvip_shop_available_survival-vip-cosmico-30d%'
+          output: 'true'
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_menu% survival-vip-cosmico-30d'
+  master:
+    material: NETHERITE_CHESTPLATE
+    slot: 24
+    display_name: '&d&lVIP Master'
+    lore:
+      - '&f%easyvip_shop_price_survival-vip-master-30d% &8• &7%easyvip_shop_duration_survival-vip-master-30d%'
+      - ''
+      - '&dBenefícios'
+      - '&7Tag BigBang, nick colorido e 20 homes'
+      - '&7+%easyvip_shop_xp_survival-vip-master-30d% XP mcMMO nas habilidades elegíveis'
+      - ''
+      - '&dKit de ativação &8• &7Netherita Proteção IV'
+      - '&7Armadura, ferramentas e recursos raros'
+      - '&dKit diário &8• &7Comida, maçãs e Cura II'
+      - ''
+      - '&aClique para comprar'
+    view_requirement:
+      requirements:
+        available:
+          type: string equals
+          input: '%easyvip_shop_available_survival-vip-master-30d%'
+          output: 'true'
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_menu% survival-vip-master-30d'
+  history:
+    material: BOOK
+    slot: 38
+    display_name: '&fMinhas compras'
+    lore: ['&7Veja pedidos, status de pagamento e códigos no chat.']
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_compras%'
+  close:
+    material: BARRIER
+    slot: 42
+    display_name: '&cFechar'
+    left_click_commands: ['[close]']

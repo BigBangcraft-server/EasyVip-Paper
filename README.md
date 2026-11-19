@@ -139,3 +139,8 @@ Run the comprehensive unit and integration test suite:
 ```
 
 Includes 120+ automated tests covering duration parsing, TOML serialization, SQL persistence staging, delivery idempotency/leases, capability projection, HMAC fulfillment, key security, cooldowns, variant selections, and command handling.
+
+
+## Compras pelo jogo
+
+`/easyvip` oferece VIPs e pacotes pelo Checkout Pro da BigBangCraft Store, com código pessoal enviado por e-mail e acessível em `/easyvip compras`. Requer SQL, sessão autenticada e liberação por servidor/produto; desabilitado por padrão. Ver [configuração e recuperação](docs/IN_GAME_SHOP.md).

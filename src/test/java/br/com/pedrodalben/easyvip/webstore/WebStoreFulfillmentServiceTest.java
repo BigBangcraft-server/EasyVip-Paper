@@ -1,6 +1,7 @@
 package br.com.pedrodalben.easyvip.webstore;
 
 import br.com.pedrodalben.easyvip.config.EasyVipConfig;
+import br.com.pedrodalben.easyvip.listener.PlayerListener;
 import br.com.pedrodalben.easyvip.persistence.PersistenceManager;
 import br.com.pedrodalben.easyvip.persistence.SqlDatabaseManager;
 import com.google.gson.Gson;
@@ -12,10 +13,14 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.Headers;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -135,6 +140,166 @@ class WebStoreFulfillmentServiceTest {
     }
 
     @Test
+    void explicitManualDeliveryNeverAutoActivatesAndUsesStrongBoundCode() throws Exception {
+        AtomicInteger claims = new AtomicInteger(); AtomicInteger completes = new AtomicInteger();
+        AtomicReference<String> code = new AtomicReference<>();
+        EasyVipConfig.fulfillment.products.get("vip_ultraball_30d").autoActivate = true;
+        try (TestRailsServer rails = startRails(request -> {
+            if (request.path.endsWith("/claim")) {
+                if (claims.getAndIncrement() > 0) return signedJson(204, "");
+                JsonObject payload = claimBody("paid-claim", leaseAt(3600), SERVER_ID, "paid-fulfillment", "BBS-PAID", "paid-line", "vip_ultraball_30d", 1);
+                payload.getAsJsonArray("fulfillments").get(0).getAsJsonObject().getAsJsonArray("items").get(0).getAsJsonObject().addProperty("delivery_mode", "activation_key");
+                return signedJson(200, payload);
+            }
+            if (request.path.endsWith("/complete")) {
+                JsonObject item = request.body().getAsJsonArray("items").get(0).getAsJsonObject();
+                assertEquals("activation_key", item.get("delivery_mode").getAsString());
+                assertFalse(item.has("grant_id")); code.set(item.get("activation_key").getAsString());
+                assertTrue(code.get().matches("ATM-[0-9A-F]{32}")); completes.incrementAndGet(); return signedJson(200, "{}");
+            }
+            fail("Unexpected request: " + request.path); return signedJson(500, "{}");
+        })) {
+            startFulfillment(rails.baseUrl()); awaitCondition(() -> completes.get() == 1, Duration.ofSeconds(8)); assertNull(rails.failure());
+            assertEquals(1, PersistenceManager.getAllKeys().size());
+            var record = PersistenceManager.getKey(code.get()); assertEquals(0, record.getUsedCount());
+            assertEquals(java.util.UUID.fromString("e309ad92-e421-420a-8bf3-3df86db3e660"), record.getBoundPlayerUuid());
+            assertTrue(ShopLedger.isShopKey(code.get()));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void inGameMenuCreatesCheckoutAndKeepsPersonalCodeAvailableOffline() throws Exception {
+        boolean original = EasyVipConfig.webstore.shopEnabled;
+        EasyVipConfig.webstore.shopEnabled = true;
+        EasyVipConfig.webstore.loadShopCommands(java.util.Map.of("comprar", "loja", "email", "contato",
+                "confirmar", "finalizar", "voltar", "trocar", "compras", "pedidos"));
+        EasyVipConfig.webstore.loadShopMenus(java.util.Map.of("catalog", "examplemenu open catalog %player%",
+                "review", "examplemenu open review %player%"));
+        EasyVipConfig.fulfillment.products.get("vip_ultraball_30d").shopEnabled = true;
+        addProduct("custom_vip", "vip", "", "ultraball", "30d", 1);
+        EasyVipConfig.fulfillment.products.get("custom_vip").shopEnabled = true;
+        String uuid = "00000000-0000-4000-8000-000000000123";
+        String code = "ATM-0123456789ABCDEF0123456789ABCDEF";
+        AtomicReference<String> requestId = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean paid = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicInteger creations = new AtomicInteger();
+        java.util.function.Supplier<JsonObject> purchase = () -> {
+            JsonObject value = new JsonObject(); value.addProperty("server_id", SERVER_ID); value.addProperty("minecraft_uuid", uuid);
+            value.addProperty("request_id", requestId.get()); value.addProperty("order_id", "00000000-0000-4000-8000-000000000456"); value.addProperty("order_number", "BBS-UITEST");
+            value.addProperty("status", paid.get() ? "paid" : expired.get() ? "expired" : "pending_payment"); value.addProperty("preference_state", "ready");
+            value.addProperty("expires_at", java.time.Instant.now().plusSeconds(86400).toString());
+            value.addProperty("email_sent", paid.get()); value.addProperty("checkout_url", "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=synthetic");
+            JsonArray items = new JsonArray();
+            if (paid.get()) { JsonObject item = new JsonObject(); item.addProperty("line_item_id", "ui-line"); item.addProperty("sku", "vip_ultraball_30d"); item.addProperty("status", "ready"); item.addProperty("code_ready", true); items.add(item); }
+            value.add("items", items); return value;
+        };
+        try (TestRailsServer rails = startRails(request -> {
+            if (request.path.endsWith("/catalog")) return signedJson(200, "{\"server_id\":\"" + SERVER_ID + "\",\"catalog_revision\":\"" + "a".repeat(64) + "\",\"products\":[{\"sku\":\"vip_ultraball_30d\",\"name\":\"VIP Teste\",\"variant_name\":\"30 dias\",\"duration_days\":30,\"permanent\":false,\"price_cents\":1500},{\"sku\":\"custom_vip\",\"name\":\"Primeira escolha\",\"variant_name\":\"30 dias\",\"duration_days\":30,\"permanent\":false,\"price_cents\":1000}],\"legal_documents\":[{\"id\":1,\"title\":\"Termos\",\"version\":1,\"path\":\"/termos-de-uso\"}]}");
+            if (request.path.endsWith("/checkouts")) {
+                assertEquals("synthetic@example.invalid", request.body().get("email").getAsString());
+                assertEquals("official", request.body().get("auth_method").getAsString());
+                assertEquals("vip_ultraball_30d", request.body().get("sku").getAsString());
+                assertEquals(1, request.body().getAsJsonArray("accepted_legal_document_ids").get(0).getAsInt());
+                requestId.set(request.body().get("request_id").getAsString()); creations.incrementAndGet(); return signedJson(202, purchase.get());
+            }
+            if (request.path.endsWith("/sync")) return signedJson(200, "{\"server_id\":\"" + SERVER_ID + "\",\"revocations\":[]}");
+            if (request.path.endsWith("/purchases/query")) { JsonObject result = new JsonObject(); result.addProperty("server_id", SERVER_ID); JsonArray values = new JsonArray(); values.add(purchase.get()); result.add("purchases", values); return signedJson(200, result); }
+            fail("Unexpected shop request: " + request.path); return signedJson(500, "{}");
+        })) {
+            EasyVipConfig.webstore.apiUrl = rails.baseUrl(); ShopService.start(() -> {});
+            class Audience implements ShopService.Audience {
+                final java.util.UUID id; final List<String> messages = new java.util.concurrent.CopyOnWriteArrayList<>(); final AtomicInteger activations = new AtomicInteger();
+                final AtomicReference<String> confirmation = new AtomicReference<>();
+                final AtomicReference<String> openedMenu = new AtomicReference<>();
+                Audience(String id) { this.id = java.util.UUID.fromString(id); }
+                public java.util.UUID uuid() { return id; } public String name() { return "SyntheticPlayer"; } public String authMethod() { return "official"; }
+                public void send(String text, String action, String value) {
+                    messages.add(text);
+                    if (value != null && value.startsWith("/easyvip finalizar ")) confirmation.set(value.split(" ")[2]);
+                }
+                public void activate(String raw) { assertEquals(code, raw); activations.incrementAndGet(); }
+                public void openMenu(String command, Runnable fallback) { openedMenu.set(command); }
+            }
+            Audience player = new Audience(uuid);
+            ShopService.command(player, new String[]{"loja", "custom_vip"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains("Informar e-mail")), Duration.ofSeconds(5));
+            Thread.sleep(800); ShopService.command(player, new String[]{"contato", "first@example.invalid"});
+            String oldConfirmation = java.util.Objects.requireNonNull(player.confirmation.get());
+            Thread.sleep(800); ShopService.command(player, new String[]{"trocar"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains("página 1/1")), Duration.ofSeconds(5));
+            Thread.sleep(800); ShopService.command(player, new String[]{"menu"});
+            awaitCondition(() -> "examplemenu open catalog %player%".equals(player.openedMenu.get()), Duration.ofSeconds(5));
+            assertEquals("true", ShopService.menuValue(player.uuid(), "available_vip_ultraball_30d"));
+            assertEquals("false", ShopService.menuValue(player.uuid(), "available_hidden_product"));
+            assertEquals("easyvip finalizar", ShopService.menuValue(player.uuid(), "command_confirmar"));
+            Player sender = mock(Player.class);
+            when(sender.getUniqueId()).thenReturn(player.uuid());
+            PlayerListener chat = new PlayerListener(null);
+            var regular = new AsyncPlayerChatEvent(true, sender, "Oi!", java.util.Set.of());
+            chat.onShopEmail(regular);
+            assertFalse(regular.isCancelled());
+            assertEquals("Oi!", regular.getMessage());
+
+            Thread.sleep(800); ShopService.command(player, new String[]{"menu", "vip_ultraball_30d"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains("VIP Teste selecionado")), Duration.ofSeconds(5));
+            var invalid = new AsyncPlayerChatEvent(true, sender, "synthetic@invalid", java.util.Set.of());
+            chat.onShopEmail(invalid);
+            assertTrue(invalid.isCancelled());
+            assertEquals("", invalid.getMessage());
+            assertTrue(player.messages.stream().anyMatch(text -> text.contains("Digite um e-mail válido")));
+            assertEquals("false", ShopService.menuValue(player.uuid(), "review_ready"));
+
+            var valid = new AsyncPlayerChatEvent(true, sender, "synthetic@example.invalid", java.util.Set.of());
+            chat.onShopEmail(valid);
+            assertTrue(valid.isCancelled());
+            assertEquals("", valid.getMessage());
+            assertEquals("examplemenu open review %player%", player.openedMenu.get());
+            assertEquals("s***@example.invalid", ShopService.menuValue(player.uuid(), "review_email"));
+            assertEquals("VIP Teste", ShopService.menuValue(player.uuid(), "review_product"));
+            assertEquals("30 dias", ShopService.menuValue(player.uuid(), "review_duration"));
+            assertEquals(SERVER_ID, ShopService.menuValue(player.uuid(), "review_server"));
+            assertEquals("SyntheticPlayer", ShopService.menuValue(player.uuid(), "review_player"));
+            assertEquals("", ShopService.menuValue(java.util.UUID.randomUUID(), "review_email"));
+            chat.onShopEmail(regular);
+            assertFalse(regular.isCancelled());
+            assertEquals(0, creations.get());
+            Thread.sleep(800); ShopService.command(player, new String[]{"finalizar", oldConfirmation});
+            assertEquals(0, creations.get());
+            assertTrue(player.messages.stream().anyMatch(text -> text.contains("revisão anterior")));
+            Thread.sleep(800); ShopService.command(player, new String[]{"finalizar", ShopService.menuValue(player.uuid(), "review_id")});
+            awaitCondition(() -> creations.get() == 1, Duration.ofSeconds(5));
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains("Abrir pagamento")), Duration.ofSeconds(5));
+            expired.set(true);
+            player.messages.clear();
+            Thread.sleep(800); ShopService.command(player, new String[]{"pedidos"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains("cancelado — não pago")), Duration.ofSeconds(5));
+            assertTrue(player.messages.stream().noneMatch(text -> text.contains("Abrir pagamento")));
+            SqlDatabaseManager.withConnection(conn -> { ShopLedger.register(conn, "ui-line", code, uuid, "BBS-UITEST"); return null; });
+            paid.set(true);
+            var poll = ShopService.class.getDeclaredMethod("poll"); poll.setAccessible(true); poll.invoke(null);
+            Thread.sleep(800); ShopService.command(player, new String[]{"codigo", "BBS-UITEST"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains(code)), Duration.ofSeconds(5));
+            Audience other = new Audience("00000000-0000-4000-8000-000000000999");
+            ShopService.command(other, new String[]{"codigo", "BBS-UITEST"});
+            awaitCondition(() -> !other.messages.isEmpty(), Duration.ofSeconds(5));
+            assertTrue(other.messages.stream().noneMatch(text -> text.contains(code)));
+            rails.server.stop(0);
+            player.messages.clear(); Thread.sleep(800); ShopService.command(player, new String[]{"codigo", "BBS-UITEST"});
+            awaitCondition(() -> player.messages.stream().anyMatch(text -> text.contains(code)), Duration.ofSeconds(5));
+            Thread.sleep(800); ShopService.command(player, new String[]{"ativar", "BBS-UITEST"});
+            awaitCondition(() -> player.activations.get() == 1, Duration.ofSeconds(5));
+            assertNull(rails.failure());
+        } finally {
+            ShopService.stop();
+            EasyVipConfig.webstore.shopEnabled = original;
+            EasyVipConfig.webstore.loadShopCommands(null);
+            EasyVipConfig.webstore.loadShopMenus(null);
+        }
+    }
+
+    @Test
     void claimCompleteRoundTripPersistsSingleKey() throws Exception {
         AtomicInteger completeCount = new AtomicInteger();
         AtomicReference<String> activationKey = new AtomicReference<>();
@@ -218,6 +383,46 @@ class WebStoreFulfillmentServiceTest {
             assertNotNull(fulfillment);
             assertEquals("completed", fulfillment.getStatus());
             assertEquals(firstActivationKey.get(), fulfillment.getItems().get(0).getKeyCode());
+        }
+    }
+
+    @Test
+    void automaticVipLostResponseAndRestartNeverAddTimeTwice() throws Exception {
+        EasyVipConfig.fulfillment.products.get("vip_ultraball_30d").autoActivate = true;
+        AtomicInteger claims = new AtomicInteger();
+        AtomicInteger completions = new AtomicInteger();
+        java.util.UUID recipient = java.util.UUID.fromString("e309ad92-e421-420a-8bf3-3df86db3e660");
+        try (TestRailsServer rails = startRails(request -> {
+            if (request.path.endsWith("/claim")) {
+                int n = claims.incrementAndGet();
+                return signedJson(200, claimBody("auto-claim-" + n, leaseAt(3600), SERVER_ID,
+                        "auto-fulfillment", "auto-order", "auto-line", "vip_ultraball_30d", 1));
+            }
+            if (request.path.endsWith("/complete")) {
+                var item = request.body().getAsJsonArray("items").get(0).getAsJsonObject();
+                assertEquals("automatic_vip", item.get("delivery_mode").getAsString());
+                assertEquals("auto-line", item.get("grant_id").getAsString());
+                return completions.incrementAndGet() == 1
+                        ? signedJson(409, "{\"error_code\":\"lease_expired\"}") : signedJson(204, "");
+            }
+            return signedJson(500, "{}");
+        })) {
+            startFulfillment(rails.baseUrl());
+            awaitCondition(() -> completions.get() == 1, Duration.ofSeconds(8));
+            WebStoreFulfillmentService.stop();
+            var first = PersistenceManager.getPlayerVips(recipient).getVips().get("ultraball");
+            long expiry = first.getExpiryTime();
+            assertTrue(first.isPendingActivateActions());
+            assertTrue(PersistenceManager.getAllKeys().iterator().next().isFullyUsed());
+            PersistenceManager.shutdown();
+            PersistenceManager.initialize(tempDir);
+            startFulfillment(rails.baseUrl());
+            awaitCondition(() -> completions.get() == 2, Duration.ofSeconds(8));
+            WebStoreFulfillmentService.stop();
+            assertNull(rails.failure());
+            assertEquals(expiry, PersistenceManager.getPlayerVips(recipient).getVips().get("ultraball").getExpiryTime());
+            assertEquals(1, PersistenceManager.getAllKeys().size());
+            assertEquals("completed", SqlDatabaseManager.getWebStoreFulfillment("auto-fulfillment").getStatus());
         }
     }
 

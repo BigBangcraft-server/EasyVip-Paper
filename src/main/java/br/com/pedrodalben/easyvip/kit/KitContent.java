@@ -20,19 +20,9 @@ public final class KitContent {
     public static final long COOLDOWN_MILLIS = 30L * 24L * 60L * 60L * 1000L;
     public static final long COOLDOWN_SECONDS = 30L * 24L * 60L * 60L;
 
-    /** Cooldown diário compartilhado (fonte única: McmmoBonusRules). */
-    public static final long DAILY_COOLDOWN_MILLIS = McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
-
-    public static final List<String> KIT_TIERS = List.of("vip_estelar", "vip_cosmico", "vip_bigbang");
-    public static final List<String> DAILY_KIT_TIERS = McmmoBonusRules.DAILY_KIT_TIERS;
-    public static final List<String> MCMMO_SKILLS = McmmoBonusRules.SKILLS;
+    // Listas de tiers/kits e cooldowns vêm do tiers.toml (McmmoBonusRules).
 
     private KitContent() {
-    }
-
-    /** Níveis de mcMMO por skill para o maior tier já recebido (histórico permanente). */
-    public static Map<String, Integer> mcmmoBonusXp(String tierId) {
-        return McmmoBonusRules.targetBySkill(tierId);
     }
 
     // Conteúdo dos kits NÃO fica aqui: é definido apenas em

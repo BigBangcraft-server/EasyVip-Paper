@@ -288,19 +288,20 @@ public final class VipService {
         }
     }
 
-    private static void executeVipActivationFlow(UUID uuid, Player player, String playerName,
+    private static boolean executeVipActivationFlow(UUID uuid, Player player, String playerName,
                                                  EasyVipConfig.VipTierDefinition tierDef, Map<String, String> ctx,
                                                  String source, String messageTemplate) {
         if (tierDef == null) {
-            return;
+            return false;
         }
+        boolean ok = true;
 
         if (tierDef.actionsOnActivate != null && !tierDef.actionsOnActivate.isEmpty()) {
-            executeTierActions(uuid, playerName, player, tierDef.actionsOnActivate, ctx, source + "_legacy");
+            ok &= executeTierActions(uuid, playerName, player, tierDef.actionsOnActivate, ctx, source + "_legacy");
         }
 
         if (tierDef.commands != null && tierDef.commands.activate != null && !tierDef.commands.activate.isEmpty()) {
-            executeServerCommandList(uuid, player, playerName, tierDef.commands.activate, ctx, source + "_commands");
+            ok &= executeServerCommandList(uuid, player, playerName, tierDef.commands.activate, ctx, source + "_commands");
         }
 
         if (player != null && messageTemplate != null && !messageTemplate.isEmpty()) {
@@ -310,6 +311,18 @@ public final class VipService {
         if (player != null) {
             executeActivationItems(player, tierDef, ctx, source);
         }
+        return ok;
+    }
+
+    public static boolean runPaidActivation(Player player, EasyVipConfig.VipTierDefinition tier,
+                                             long duration, long activatedAt, long expiry) {
+        var context = new HashMap<String, String>();
+        var uuid = player.getUniqueId();
+        var name = player.getName();
+        enrichVipContext(context, uuid, name, tier, duration, activatedAt, expiry);
+        boolean dispatched = executeVipActivationFlow(uuid, player, name, tier, context, "paid_vip_activation", tier.messages.activated);
+        if (dispatched) broadcastVipActivation(name, tier.displayName);
+        return dispatched;
     }
 
     private static boolean executeVipExpireFlow(UUID uuid, Player player, String playerName,
@@ -517,6 +530,9 @@ public final class VipService {
             ctx.put("vip_name", tierDef.displayName);
             ctx.put("tier_id", tierDef.id);
             ctx.put("tier_display", tierDef.displayName);
+            ctx.put("mcmmo_xp", Integer.toString(tierDef.mcmmoXp));
+            ctx.put("activation_kit", tierDef.activationKit);
+            ctx.put("daily_kit", tierDef.dailyKit);
         }
         if (!ctx.containsKey("duration")) {
             ctx.put("duration", durationMillis == -1 ? EasyVipConfig.messages.durationPermanent : DurationParser.formatDuration(durationMillis));

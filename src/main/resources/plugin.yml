@@ -8,6 +8,7 @@ folia-supported: true
 softdepend:
   - LuckPerms
   - Vault
+  - floodgate
   - CombatLogX
   - mcMMO
 commands:

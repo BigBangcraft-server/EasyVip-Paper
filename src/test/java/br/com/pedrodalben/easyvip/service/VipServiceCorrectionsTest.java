@@ -57,6 +57,28 @@ class VipServiceCorrectionsTest {
     }
 
     @Test
+    void paidActivationExecutesConfiguredCommandsWithTierPlaceholders() {
+        var definition = tier("custom", 17, List.of(), List.of(), List.of());
+        definition.activationKit = "selected_kit";
+        definition.mcmmoXp = 4200;
+        definition.commands.activate = List.of("anykits grant %activation_kit% %player%", "anyxp %player% all %mcmmo_xp%");
+        var player = mock(org.bukkit.entity.Player.class);
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(player.getName()).thenReturn("LunaCraft");
+        var dispatched = new ArrayList<String>();
+        try (MockedStatic<ActionExecutor> executor = mockStatic(ActionExecutor.class, CALLS_REAL_METHODS)) {
+            executor.when(() -> ActionExecutor.execute(any(ActionContext.class), anyList(), anyMap()))
+                    .thenAnswer(invocation -> {
+                        List<Map<String, Object>> actions = invocation.getArgument(1);
+                        dispatched.add((String) actions.getFirst().get("command"));
+                        return true;
+                    });
+            assertTrue(VipService.runPaidActivation(player, definition, 1000, 100, 1100));
+        }
+        assertEquals(List.of("anykits grant selected_kit LunaCraft", "anyxp LunaCraft all 4200"), dispatched);
+    }
+
+    @Test
     void offlineExpiredVipRunsExpireAndUnsetActions() {
         UUID uuid = UUID.randomUUID();
         EasyVipConfig.VipTierDefinition tier = tier("vip", 10,

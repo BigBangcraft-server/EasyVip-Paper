@@ -44,6 +44,7 @@ public final class EasyVipConfig {
         loadRewardKeys();
         loadIntegrations();
         loadWebStore();
+        br.com.pedrodalben.easyvip.webstore.ShopMessages.load(configDir);
     }
 
     // ─── Pools Config ───────────────────────────────────────
@@ -414,6 +415,9 @@ public final class EasyVipConfig {
         public String duration = "30d";
         public boolean stacking = true;
         public String activationMode = "extend";
+        public int dailyCooldownSeconds = 86400;
+        public int activationMinFreeSlots = 0;
+        public boolean activationOutOfCombat = false;
         public final VipMessagesConfig messages = new VipMessagesConfig();
         public final VipCommandsConfig commands = new VipCommandsConfig();
     }
@@ -447,6 +451,11 @@ public final class EasyVipConfig {
         public String activationMode = "extend";
         public long maxStackDurationSeconds = 0;
         public String color = "white";
+        public int mcmmoXp = 0;
+        public String activationKit = "";
+        public String dailyKit = "";
+        public int activationMinFreeSlots;
+        public boolean activationOutOfCombat;
         public final VipMessagesConfig messages = new VipMessagesConfig();
         public final VipCommandsConfig commands = new VipCommandsConfig();
         public final Map<String, VipBenefitDefinition> benefits = new LinkedHashMap<>();
@@ -500,7 +509,10 @@ public final class EasyVipConfig {
     private static void resetTierDefaults(String language) {
         tiers.defaults.duration = "30d";
         tiers.defaults.stacking = true;
+        tiers.defaults.activationMinFreeSlots = 0;
+        tiers.defaults.activationOutOfCombat = false;
         tiers.defaults.activationMode = common.defaultActivationMode != null ? common.defaultActivationMode : "extend";
+        tiers.defaults.dailyCooldownSeconds = 86400;
         tiers.defaults.messages.activated = localized(language,
                 "&a%player% activated VIP %vip_name% for %duration%.",
                 "&a%player% ativou o VIP %vip_name% por %duration%.");
@@ -520,6 +532,9 @@ public final class EasyVipConfig {
             tiers.defaults.duration = getString(defaultsData, "duration", tiers.defaults.duration);
             tiers.defaults.stacking = getBoolean(defaultsData, "stacking", tiers.defaults.stacking);
             tiers.defaults.activationMode = getString(defaultsData, "activation_mode", tiers.defaults.activationMode);
+            tiers.defaults.dailyCooldownSeconds = getInt(defaultsData, "daily_cooldown_seconds", tiers.defaults.dailyCooldownSeconds);
+            tiers.defaults.activationMinFreeSlots = getInt(defaultsData, "activation_min_free_slots", 0);
+            tiers.defaults.activationOutOfCombat = getBoolean(defaultsData, "activation_out_of_combat", false);
 
             Map<String, Object> messagesData = asMap(defaultsData.get("messages"));
             if (messagesData != null) {
@@ -559,6 +574,11 @@ public final class EasyVipConfig {
             def.activationMode = getString(vipData, "activation_mode", def.activationMode);
             def.maxStackDurationSeconds = getLong(vipData, "max_stack_duration_seconds", def.maxStackDurationSeconds);
             def.color = getString(vipData, "color", def.color);
+            def.mcmmoXp = getInt(vipData, "mcmmo_xp", def.mcmmoXp);
+            def.activationKit = getString(vipData, "activation_kit", def.activationKit);
+            def.dailyKit = getString(vipData, "daily_kit", def.dailyKit);
+            def.activationMinFreeSlots = getInt(vipData, "activation_min_free_slots", def.activationMinFreeSlots);
+            def.activationOutOfCombat = getBoolean(vipData, "activation_out_of_combat", def.activationOutOfCombat);
 
             Map<String, Object> messagesData = asMap(vipData.get("messages"));
             if (messagesData != null) {
@@ -624,6 +644,8 @@ public final class EasyVipConfig {
         def.priority = (index + 1) * 10;
         def.defaultDuration = tiers.defaults.duration;
         def.allowStacking = tiers.defaults.stacking;
+        def.activationMinFreeSlots = tiers.defaults.activationMinFreeSlots;
+        def.activationOutOfCombat = tiers.defaults.activationOutOfCombat;
         def.activationMode = tiers.defaults.activationMode;
         def.messages.activated = tiers.defaults.messages.activated;
         def.messages.expired = tiers.defaults.messages.expired;
@@ -699,6 +721,9 @@ public final class EasyVipConfig {
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("duration", tiers.defaults.duration);
         defaults.put("stacking", tiers.defaults.stacking);
+        defaults.put("daily_cooldown_seconds", tiers.defaults.dailyCooldownSeconds);
+        if (tiers.defaults.activationMinFreeSlots > 0) defaults.put("activation_min_free_slots", tiers.defaults.activationMinFreeSlots);
+        if (tiers.defaults.activationOutOfCombat) defaults.put("activation_out_of_combat", true);
         defaults.put("activation_mode", tiers.defaults.activationMode);
 
         Map<String, Object> defaultMessages = new LinkedHashMap<>();
@@ -818,6 +843,12 @@ public final class EasyVipConfig {
         if (def.allowStacking != tiers.defaults.stacking) {
             tier.put("allow_stacking", def.allowStacking);
         }
+        if (def.activationMinFreeSlots != tiers.defaults.activationMinFreeSlots) {
+            tier.put("activation_min_free_slots", def.activationMinFreeSlots);
+        }
+        if (def.activationOutOfCombat != tiers.defaults.activationOutOfCombat) {
+            tier.put("activation_out_of_combat", def.activationOutOfCombat);
+        }
         if (def.activationMode != null && !def.activationMode.isEmpty() && !def.activationMode.equals(tiers.defaults.activationMode)) {
             tier.put("activation_mode", def.activationMode);
         }
@@ -827,6 +858,9 @@ public final class EasyVipConfig {
         if (def.color != null && !def.color.isEmpty()) {
             tier.put("color", def.color);
         }
+        if (def.mcmmoXp != 0) tier.put("mcmmo_xp", def.mcmmoXp);
+        if (!def.activationKit.isBlank()) tier.put("activation_kit", def.activationKit);
+        if (!def.dailyKit.isBlank()) tier.put("daily_kit", def.dailyKit);
 
         if (def.benefits != null && !def.benefits.isEmpty()) {
             tier.put("benefits", buildBenefitsToml(def.benefits));
@@ -850,10 +884,10 @@ public final class EasyVipConfig {
 
         Map<String, Object> commandsMap = new LinkedHashMap<>();
         if (def.commands != null) {
-            if (def.commands.activate != null && !def.commands.activate.isEmpty() && !def.commands.activate.equals(tiers.defaults.commands.activate)) {
+            if (def.commands.activate != null && !def.commands.activate.equals(tiers.defaults.commands.activate)) {
                 commandsMap.put("activate", new ArrayList<>(def.commands.activate));
             }
-            if (def.commands.expire != null && !def.commands.expire.isEmpty() && !def.commands.expire.equals(tiers.defaults.commands.expire)) {
+            if (def.commands.expire != null && !def.commands.expire.equals(tiers.defaults.commands.expire)) {
                 commandsMap.put("expire", new ArrayList<>(def.commands.expire));
             }
         }
@@ -1182,6 +1216,7 @@ public final class EasyVipConfig {
         if (!Files.exists(file)) {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("enabled", webstore.enabled);
+            map.put("shop_enabled", false);
             map.put("api_url", webstore.apiUrl);
             map.put("api_token", webstore.apiToken);
             map.put("server_id", webstore.serverId);
@@ -1191,12 +1226,16 @@ public final class EasyVipConfig {
             map.put("sync_on_nick_change", webstore.syncOnNickChange);
             map.put("retry_max_attempts", webstore.retryMaxAttempts);
             map.put("retry_delay_seconds", webstore.retryDelaySeconds);
+            map.put("shop_commands", new LinkedHashMap<>(WebStoreConfig.defaultShopCommands()));
             addFulfillmentDefaults(map);
             TomlWriter.writeFile(file, map);
         }
 
         Map<String, Object> data = TomlParser.parseFile(file);
+        webstore.loadShopCommands(data.get("shop_commands"));
+        webstore.loadShopMenus(data.get("shop_menus"));
         webstore.enabled = getBoolean(data, "enabled", false);
+        webstore.shopEnabled = getBoolean(data, "shop_enabled", false);
         webstore.apiUrl = getString(data, "api_url", "http://localhost:3000").replaceAll("/+$", "");
         webstore.apiToken = getString(data, "api_token", "");
         webstore.serverId = getString(data, "server_id", "");
@@ -1224,24 +1263,7 @@ public final class EasyVipConfig {
         fulfillmentMap.put("token_env", "EASYVIP_FULFILLMENT_TOKEN");
         map.put("fulfillment", fulfillmentMap);
 
-        Map<String, Object> products = new LinkedHashMap<>();
-        Map<String, Object> gems50 = new LinkedHashMap<>();
-        gems50.put("type", "reward");
-        gems50.put("reward_key_id", "gems_50");
-        gems50.put("max_uses", 1);
-        gems50.put("expires_after", "365d");
-        gems50.put("bind_to_player", true);
-        products.put("gems_50", gems50);
-
-        Map<String, Object> vip30 = new LinkedHashMap<>();
-        vip30.put("type", "vip");
-        vip30.put("tier_id", "ultraball");
-        vip30.put("duration", "30d");
-        vip30.put("max_uses", 1);
-        vip30.put("expires_after", "365d");
-        vip30.put("bind_to_player", true);
-        products.put("vip_ultraball_30d", vip30);
-        map.put("products", products);
+        map.put("products", new LinkedHashMap<>());
     }
 
     @SuppressWarnings("unchecked")
@@ -1286,6 +1308,7 @@ public final class EasyVipConfig {
                 if (productData == null) continue;
                 FulfillmentProductConfig pc = new FulfillmentProductConfig();
                 pc.sku = entry.getKey();
+                pc.shopEnabled = getBoolean(productData, "shop_enabled", false);
                 pc.type = getString(productData, "type", getString(productData, "kind", ""));
                 pc.kind = getString(productData, "kind", "");
                 pc.tierId = getString(productData, "tier_id", "");
@@ -1294,6 +1317,7 @@ public final class EasyVipConfig {
                 pc.maxUses = getInt(productData, "max_uses", 1);
                 pc.expiresAfter = getString(productData, "expires_after", "");
                 pc.bindToPlayer = getBoolean(productData, "bind_to_player", true);
+                pc.autoActivate = getBoolean(productData, "auto_activate", false);
                 fulfillment.products.put(pc.sku, pc);
             }
         }
@@ -1397,6 +1421,9 @@ public final class EasyVipConfig {
                         "tiers.toml: tier " + tier.id + " priority cannot be negative.",
                         "tiers.toml: priority do tier " + tier.id + " não pode ser negativa."
                 ));
+            }
+            if (tier.activationMinFreeSlots < 0 || tier.activationMinFreeSlots > 36) {
+                errors.add("tiers.toml: activation_min_free_slots deve estar entre 0 e 36 para " + tier.id + ".");
             }
             if (!tier.activationMode.equals("extend") && !tier.activationMode.equals("replace") &&
                 !tier.activationMode.equals("stack") && !tier.activationMode.equals("deny")) {

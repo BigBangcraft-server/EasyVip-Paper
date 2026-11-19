@@ -119,7 +119,7 @@ public final class DailyKitLedger {
         }
         Claim claim = CACHE.get(player);
         return claim == null || claim.lastClaimAt <= 0L
-                || System.currentTimeMillis() - claim.lastClaimAt >= McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
+                || System.currentTimeMillis() - claim.lastClaimAt >= McmmoBonusRules.dailyCooldownMillis();
     }
 
     /** epoch ms do próximo resgate, ou 0 quando já está liberado. */
@@ -128,7 +128,7 @@ public final class DailyKitLedger {
             return 0L;
         }
         Claim claim = CACHE.get(player);
-        return claim == null ? 0L : claim.lastClaimAt + McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
+        return claim == null ? 0L : claim.lastClaimAt + McmmoBonusRules.dailyCooldownMillis();
     }
 
     public static Claim claim(UUID player) {
@@ -162,10 +162,10 @@ public final class DailyKitLedger {
                         ps.setString(3, safe(tierId));
                         ps.setString(4, safe(claimId));
                         ps.setLong(5, now);
-                        ps.setLong(6, McmmoBonusRules.DAILY_COOLDOWN_MILLIS);
-                        ps.setLong(7, McmmoBonusRules.DAILY_COOLDOWN_MILLIS);
-                        ps.setLong(8, McmmoBonusRules.DAILY_COOLDOWN_MILLIS);
-                        ps.setLong(9, McmmoBonusRules.DAILY_COOLDOWN_MILLIS);
+                        ps.setLong(6, McmmoBonusRules.dailyCooldownMillis());
+                        ps.setLong(7, McmmoBonusRules.dailyCooldownMillis());
+                        ps.setLong(8, McmmoBonusRules.dailyCooldownMillis());
+                        ps.setLong(9, McmmoBonusRules.dailyCooldownMillis());
                         affected = ps.executeUpdate();
                     }
                     Claim stored = null;
@@ -200,7 +200,7 @@ public final class DailyKitLedger {
         synchronized (LOCK) {
             Claim existing = CACHE.get(player);
             long last = existing == null ? 0L : existing.lastClaimAt;
-            if (last > 0L && now - last < McmmoBonusRules.DAILY_COOLDOWN_MILLIS) {
+            if (last > 0L && now - last < McmmoBonusRules.dailyCooldownMillis()) {
                 return Reservation.COOLDOWN;
             }
             Claim claim = new Claim();

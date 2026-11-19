@@ -46,6 +46,8 @@ public final class McmmoGrantStore {
     public static final String FAILED = "FAILED";
     public static final String AMBIGUOUS = "AMBIGUOUS";
     public static final String SUPERSEDED = "SUPERSEDED";
+    /** Habilidade indisponível/desabilitada: não conta como concessão nem bloqueia. */
+    public static final String SKIPPED = "SKIPPED";
 
     public enum Reservation { RESERVED, ALREADY_GRANTED, BLOCKED_UNRESOLVED, ERROR }
 
@@ -143,7 +145,7 @@ public final class McmmoGrantStore {
                         ps.setString(2, APPLIED);
                         try (ResultSet rs = ps.executeQuery()) {
                             while (rs.next()) {
-                                out.put(rs.getString(1), rs.getInt(2));
+                                out.put(rs.getString(1).toUpperCase(java.util.Locale.ROOT), rs.getInt(2));
                             }
                         }
                     }
@@ -158,7 +160,7 @@ public final class McmmoGrantStore {
             Map<String, Integer> out = new LinkedHashMap<>();
             for (Row row : JSON_ROWS) {
                 if (row.player.equals(player.toString()) && APPLIED.equals(row.status)) {
-                    out.merge(row.skill, row.applied, Math::max);
+                    out.merge(row.skill.toUpperCase(java.util.Locale.ROOT), row.applied, Math::max);
                 }
             }
             return out;
@@ -166,7 +168,8 @@ public final class McmmoGrantStore {
     }
 
     public static int appliedXp(UUID player, String skill) {
-        return appliedXp(player).getOrDefault(skill, 0);
+        return appliedXp(player).getOrDefault(
+                skill == null ? "" : skill.toUpperCase(java.util.Locale.ROOT), 0);
     }
 
     public static boolean hasUnresolved(UUID player) {
@@ -340,7 +343,7 @@ public final class McmmoGrantStore {
                 if (existing == null) {
                     return Reservation.ERROR;
                 }
-                if (APPLIED.equals(existing.status)) {
+                if (APPLIED.equals(existing.status) || SKIPPED.equals(existing.status)) {
                     return Reservation.ALREADY_GRANTED;
                 }
                 return Reservation.BLOCKED_UNRESOLVED;
@@ -366,7 +369,7 @@ public final class McmmoGrantStore {
                 saveJson();
                 return Reservation.RESERVED;
             }
-            if (APPLIED.equals(existing.status)) {
+            if (APPLIED.equals(existing.status) || SKIPPED.equals(existing.status)) {
                 return Reservation.ALREADY_GRANTED;
             }
             if (FAILED.equals(existing.status) || SUPERSEDED.equals(existing.status)) {
@@ -558,6 +561,106 @@ public final class McmmoGrantStore {
         }
     }
 
+    /** Marca a habilidade como indisponível sem bloquear o jogador. */
+    public static void skip(UUID player, String skill, int targetXp, int appliedXp, String note) {
+        updateStatus(player, skill, targetXp, SKIPPED, appliedXp, note);
+    }
+
+    /**
+     * Migração do benefício antigo (5 skills) para o ALL: marca as habilidades
+     * que ainda não têm histórico no valor acumulado do jogador, SEM conceder XP.
+     * Evita retroatividade/deduplicação em ativações futuras.
+     */
+    public static int seedApplied(UUID player, java.util.List<String> skills, int amount,
+                                  String tierId, String note) {
+        if (player == null || skills == null || amount <= 0) {
+            return 0;
+        }
+        int seeded = 0;
+        long now = System.currentTimeMillis();
+        for (String skill : skills) {
+            boolean hasAny = rows(player).stream().anyMatch(row -> row.skill.equalsIgnoreCase(skill));
+            if (hasAny) {
+                continue;
+            }
+            if (sqlMode) {
+                try {
+                    SqlDatabaseManager.withConnection(conn -> {
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT INTO easyvip_mcmmo_grants "
+                                        + "(player_uuid, skill, target_xp, status, applied_xp, tier_id, "
+                                        + "source, notified, note, created_at, updated_at) "
+                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?)")) {
+                            ps.setString(1, player.toString());
+                            ps.setString(2, skill);
+                            ps.setInt(3, amount);
+                            ps.setString(4, APPLIED);
+                            ps.setInt(5, amount);
+                            ps.setString(6, safe(tierId));
+                            ps.setString(7, "migration_legacy");
+                            ps.setString(8, truncate(note));
+                            ps.setLong(9, now);
+                            ps.setLong(10, now);
+                            ps.executeUpdate();
+                        }
+                        return null;
+                    });
+                    seeded++;
+                } catch (RuntimeException error) {
+                    logSql("seedApplied", error);
+                }
+            } else {
+                synchronized (JSON_LOCK) {
+                    Row row = new Row();
+                    row.player = player.toString();
+                    row.skill = skill;
+                    row.target = amount;
+                    row.status = APPLIED;
+                    row.applied = amount;
+                    row.tier = safe(tierId);
+                    row.source = "migration_legacy";
+                    row.notified = true;
+                    row.note = truncate(note);
+                    row.created = now;
+                    row.updated = now;
+                    JSON_ROWS.add(row);
+                    saveJson();
+                    seeded++;
+                }
+            }
+        }
+        return seeded;
+    }
+
+    /** Remove o histórico do jogador (teste/compensação explícita). */
+    public static int clearPlayer(UUID player) {
+        if (player == null) {
+            return 0;
+        }
+        int before = rows(player).size();
+        if (sqlMode) {
+            try {
+                SqlDatabaseManager.withConnection(conn -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM easyvip_mcmmo_grants WHERE player_uuid = ?")) {
+                        ps.setString(1, player.toString());
+                        ps.executeUpdate();
+                    }
+                    return null;
+                });
+            } catch (RuntimeException error) {
+                logSql("clearPlayer", error);
+                return 0;
+            }
+        } else {
+            synchronized (JSON_LOCK) {
+                JSON_ROWS.removeIf(row -> row.player.equals(player.toString()));
+                saveJson();
+            }
+        }
+        return before;
+    }
+
     public static int markNotified(UUID player) {
         if (player == null) {
             return 0;
@@ -598,6 +701,7 @@ public final class McmmoGrantStore {
      * applied=true assume que o mcMMO recebeu o XP; applied=false libera retry.
      */
     public static int resolve(UUID player, String skill, boolean applied, String operator) {
+        final String skillKey = skill == null ? "" : skill.toUpperCase(java.util.Locale.ROOT);
         long now = System.currentTimeMillis();
         String note = "resolvido por " + safe(operator) + " em " + now
                 + (applied ? " como CONCEDIDO" : " como NAO CONCEDIDO");
@@ -614,7 +718,7 @@ public final class McmmoGrantStore {
                         ps.setString(3, truncate(note));
                         ps.setLong(4, now);
                         ps.setString(5, player.toString());
-                        ps.setString(6, skill);
+                        ps.setString(6, skillKey);
                         ps.setString(7, PENDING);
                         ps.setString(8, AMBIGUOUS);
                         changed = ps.executeUpdate();
@@ -629,7 +733,7 @@ public final class McmmoGrantStore {
         synchronized (JSON_LOCK) {
             int changed = 0;
             for (Row row : JSON_ROWS) {
-                if (row.player.equals(player.toString()) && row.skill.equalsIgnoreCase(skill)
+                if (row.player.equals(player.toString()) && row.skill.equalsIgnoreCase(skillKey)
                         && (PENDING.equals(row.status) || AMBIGUOUS.equals(row.status))) {
                     row.status = applied ? APPLIED : FAILED;
                     row.applied = applied ? row.target : 0;

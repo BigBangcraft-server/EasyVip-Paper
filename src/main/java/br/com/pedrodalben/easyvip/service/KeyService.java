@@ -259,6 +259,45 @@ public final class KeyService {
                                                                  String rawCode, boolean bypassConfirm,
                                                                  CommandThrottleType throttleType,
                                                                  boolean applyCooldown, String physicalInstanceId) {
+        if (!PersistenceManager.isSqlMode() || player == null) return redeemKeyAsyncUnchecked(plugin, player, rawCode, bypassConfirm, throttleType, applyCooldown, physicalInstanceId);
+        String code = normalizeCode(rawCode); UUID uuid = player.getUniqueId(); String name = player.getName();
+        boolean authenticated = br.com.pedrodalben.easyvip.command.ShopCommands.authentication(player) != null;
+        if (applyCooldown && isOnCooldown(uuid, throttleType)) return java.util.concurrent.CompletableFuture.completedFuture(RedeemResult.ON_COOLDOWN);
+        if (EasyVipConfig.common.confirmBeforeUse && !bypassConfirm) {
+            return PersistenceManager.executeAsync(() -> requestConfirmation(code, uuid, physicalInstanceId));
+        }
+        String dimension = player.getWorld() == null ? "" : getDimensionId(player);
+        boolean allowedDimension = player.getWorld() != null && isDimensionAllowed(dimension, EasyVipConfig.common.allowedDimensions, EasyVipConfig.common.denyDimensions);
+        return PersistenceManager.executeAsync(() -> {
+            try {
+                if (!br.com.pedrodalben.easyvip.webstore.ShopLedger.isShopKey(code)) return "legacy";
+                if (!authenticated || !allowedDimension || preflightCheck(PersistenceManager.getKey(code), uuid, physicalInstanceId) != null) return "blocked";
+                if ("vip".equalsIgnoreCase(PersistenceManager.getKey(code).getType())) return br.com.pedrodalben.easyvip.webstore.ShopLedger.activateVip(code, uuid, name) ? "vip" : "blocked";
+                if (!paidRewardEligible(PersistenceManager.getKey(code), uuid, dimension)) return "blocked";
+                return br.com.pedrodalben.easyvip.webstore.ShopLedger.begin(code, uuid);
+            } catch (java.sql.SQLException | RuntimeException error) { return "blocked"; }
+        }).thenCompose(state -> {
+            if (state.equals("legacy")) return redeemKeyAsyncUnchecked(plugin, player, rawCode, true, throttleType, applyCooldown, physicalInstanceId);
+            if (state.equals("vip")) {
+                confirmations.invalidate(uuid);
+                if (applyCooldown) markCooldown(uuid, throttleType);
+                return VipService.handlePlayerJoinAsync(plugin, player).handle((ignored, error) -> RedeemResult.SUCCESS);
+            }
+            if (!state.equals("acquired")) return java.util.concurrent.CompletableFuture.completedFuture(RedeemResult.ERROR);
+            return redeemKeyAsyncUnchecked(plugin, player, code, true, throttleType, applyCooldown, physicalInstanceId)
+                .handle((result, error) -> error == null ? result : RedeemResult.ERROR)
+                .thenCompose(result -> PersistenceManager.executeAsync(() -> {
+                    try { br.com.pedrodalben.easyvip.webstore.ShopLedger.finish(code, result == RedeemResult.SUCCESS); }
+                    catch (java.sql.SQLException error) { return RedeemResult.ERROR; }
+                    return result;
+                }));
+        });
+    }
+
+    private static CompletionStage<RedeemResult> redeemKeyAsyncUnchecked(org.bukkit.plugin.Plugin plugin, Player player,
+                                                                 String rawCode, boolean bypassConfirm,
+                                                                 CommandThrottleType throttleType,
+                                                                 boolean applyCooldown, String physicalInstanceId) {
         if (plugin == null || player == null) {
             return CompletableFuture.completedFuture(
                     redeemKey(player, rawCode, bypassConfirm, throttleType, applyCooldown, physicalInstanceId));
@@ -271,8 +310,7 @@ public final class KeyService {
             return CompletableFuture.completedFuture(RedeemResult.ON_COOLDOWN);
         }
         if (EasyVipConfig.common.confirmBeforeUse && !bypassConfirm) {
-            confirmations.put(uuid, new PendingConfirmation(code));
-            return CompletableFuture.completedFuture(RedeemResult.CONFIRMATION_REQUIRED);
+            return PersistenceManager.executeAsync(() -> requestConfirmation(code, uuid, physicalInstanceId));
         }
 
         CompletionStage<AsyncKeyClaim> prepared = PersistenceManager.executeAsync(() ->
@@ -383,6 +421,46 @@ public final class KeyService {
 
     private static RedeemResult redeemKey(Player player, String rawCode, boolean bypassConfirm, CommandThrottleType throttleType, boolean applyCooldown, String physicalInstanceId) {
         String code = normalizeCode(rawCode);
+        if (!PersistenceManager.isSqlMode()) return redeemKeyUnchecked(player, rawCode, bypassConfirm, throttleType, applyCooldown, physicalInstanceId);
+        try {
+            if (!br.com.pedrodalben.easyvip.webstore.ShopLedger.isShopKey(code)) return redeemKeyUnchecked(player, rawCode, bypassConfirm, throttleType, applyCooldown, physicalInstanceId);
+            UUID uuid = player.getUniqueId();
+            if (br.com.pedrodalben.easyvip.command.ShopCommands.authentication(player) == null) return RedeemResult.ERROR;
+            if (applyCooldown && isOnCooldown(uuid, throttleType)) return RedeemResult.ON_COOLDOWN;
+            if (EasyVipConfig.common.confirmBeforeUse && !bypassConfirm) return requestConfirmation(code, uuid, physicalInstanceId);
+            KeyRecord record = PersistenceManager.getKey(code);
+            RedeemResult failure = preflightCheck(record, uuid, physicalInstanceId);
+            if (failure != null) return failure;
+            if ("vip".equalsIgnoreCase(record.getType())) {
+                if (!isDimensionAllowed(getDimensionId(player), EasyVipConfig.common.allowedDimensions, EasyVipConfig.common.denyDimensions)) return RedeemResult.ERROR;
+                if (!br.com.pedrodalben.easyvip.webstore.ShopLedger.activateVip(code, uuid, player.getName())) return RedeemResult.ERROR;
+                confirmations.invalidate(uuid);
+                if (applyCooldown) markCooldown(uuid, throttleType);
+                VipService.handlePlayerJoinAsync(br.com.pedrodalben.easyvip.paper.EasyVipPaperPlugin.getInstance(), player);
+                return RedeemResult.SUCCESS;
+            }
+            if (!paidRewardEligible(record, uuid, getDimensionId(player))) return RedeemResult.ERROR;
+            if (!"acquired".equals(br.com.pedrodalben.easyvip.webstore.ShopLedger.begin(code, uuid))) return RedeemResult.ERROR;
+            RedeemResult result = RedeemResult.ERROR;
+            try {
+                result = redeemKeyUnchecked(player, code, true, throttleType, applyCooldown, physicalInstanceId);
+                return result;
+            } finally { br.com.pedrodalben.easyvip.webstore.ShopLedger.finish(code, result == RedeemResult.SUCCESS); }
+        } catch (java.sql.SQLException | RuntimeException error) { return RedeemResult.ERROR; }
+    }
+
+    static boolean paidRewardEligible(KeyRecord record, UUID uuid, String dimension) {
+        var reward = EasyVipConfig.rewardKeys.list.get(record.getRewardKeyId());
+        if (reward == null || !reward.consumeOnUse || !isDimensionAllowed(dimension, EasyVipConfig.common.allowedDimensions, EasyVipConfig.common.denyDimensions)) return false;
+        if (!reward.allowedDimensions.isEmpty() && !isDimensionAllowed(dimension, reward.allowedDimensions, Collections.emptyList())) return false;
+        var actions = record.getActions();
+        if ((actions == null || actions.isEmpty()) && reward.actions.isEmpty()) return false;
+        Long lastUse = record.getLastUsedAtBy().get(uuid);
+        return reward.cooldownSeconds <= 0 || lastUse == null || System.currentTimeMillis() - lastUse >= reward.cooldownSeconds * 1000L;
+    }
+
+    private static RedeemResult redeemKeyUnchecked(Player player, String rawCode, boolean bypassConfirm, CommandThrottleType throttleType, boolean applyCooldown, String physicalInstanceId) {
+        String code = normalizeCode(rawCode);
         UUID uuid = player.getUniqueId();
         String playerName = player.getName();
 
@@ -391,8 +469,7 @@ public final class KeyService {
         }
 
         if (EasyVipConfig.common.confirmBeforeUse && !bypassConfirm) {
-            confirmations.put(uuid, new PendingConfirmation(code));
-            return RedeemResult.CONFIRMATION_REQUIRED;
+            return requestConfirmation(code, uuid, physicalInstanceId);
         }
 
         if (PersistenceManager.isSqlMode()) {
@@ -508,6 +585,25 @@ public final class KeyService {
             return rawCode.trim();
         }
         return rawCode.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static RedeemResult requestConfirmation(String code, UUID uuid, String physicalInstanceId) {
+        RedeemResult failure = preflightCheck(PersistenceManager.getKey(code), uuid, physicalInstanceId);
+        if (failure == null && PersistenceManager.isSqlMode()) {
+            try {
+                if (!br.com.pedrodalben.easyvip.webstore.ShopLedger.allowsConfirmation(code, uuid)) {
+                    failure = RedeemResult.INVALID_KEY;
+                }
+            } catch (RuntimeException error) {
+                failure = RedeemResult.ERROR;
+            }
+        }
+        if (failure != null) {
+            confirmations.invalidate(uuid);
+            return failure;
+        }
+        confirmations.put(uuid, new PendingConfirmation(code));
+        return RedeemResult.CONFIRMATION_REQUIRED;
     }
 
     private static RedeemResult preflightCheck(KeyRecord record, UUID uuid, String physicalInstanceId) {

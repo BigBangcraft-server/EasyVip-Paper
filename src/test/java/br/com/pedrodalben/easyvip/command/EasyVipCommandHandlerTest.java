@@ -70,6 +70,33 @@ class EasyVipCommandHandlerTest {
     }
 
     @Test
+    void nativePaperCompletionAcceptsAnEmptyArgumentArrayForOrdinaryPlayers() {
+        Player player = mock(Player.class);
+        when(player.hasPermission("easyvip.use")).thenReturn(true);
+
+        List<String> completions = handler.completeCommand(player, "easyvip", "easyvip", new String[0]);
+
+        assertTrue(completions.containsAll(List.of("comprar", "compras", "confirm", "confirmar")));
+        assertFalse(completions.contains("reload"));
+        assertFalse(completions.contains("admin"));
+    }
+
+    @Test
+    void ordinaryPlayerHelpDistinguishesPurchaseConfirmationFromRedemption() {
+        Player player = mock(Player.class);
+        when(player.hasPermission("easyvip.use")).thenReturn(true);
+
+        assertTrue(handler.onCommand(player, mockCommand, "easyvip", new String[]{"help"}));
+
+        verify(player).sendMessage(argThat((net.kyori.adventure.text.Component message) ->
+                message.toString().contains("/easyvip confirmar")));
+        verify(player).sendMessage(argThat((net.kyori.adventure.text.Component message) ->
+                message.toString().contains("/easyvip ativar") && message.toString().contains("/easyvip confirm")));
+        verify(player, never()).sendMessage(argThat((net.kyori.adventure.text.Component message) ->
+                message.toString().contains("/easyvip admin")));
+    }
+
+    @Test
     void tabCompletionFiltersPrefix() {
         CommandSender sender = mock(CommandSender.class);
         when(sender.hasPermission("easyvip.use")).thenReturn(true);

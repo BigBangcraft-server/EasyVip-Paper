@@ -171,6 +171,8 @@ public final class SqlDatabaseManager {
 
     private static void createTables() {
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            br.com.pedrodalben.easyvip.webstore.ShopLedger.createTables(conn);
+            ensureIndex(conn, "easyvip_paid_vip_activations", "ix_paid_vip_activation_player", "server_id, player_uuid, state");
             stmt.execute("""
                 CREATE TABLE IF NOT EXISTS easyvip_schema_migrations (
                     version INT PRIMARY KEY,
@@ -673,6 +675,20 @@ public final class SqlDatabaseManager {
     public static void updatePlayerVips(UUID uuid, PlayerVipRegistry registry) {
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
+            try {
+                updatePlayerVips(conn, uuid, registry);
+                conn.commit();
+            } catch (SQLException | RuntimeException error) {
+                conn.rollback();
+                throw error;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("[EasyVip-SQL] Error updating VIPs for " + uuid, e);
+        }
+    }
+
+    /** Joins the caller's transaction so purchase receipts and VIP time commit together. */
+    public static void updatePlayerVips(Connection conn, UUID uuid, PlayerVipRegistry registry) throws SQLException {
             long now = System.currentTimeMillis();
             long expectedVersion = registry.getVersion();
             int updated = 0;
@@ -709,7 +725,6 @@ public final class SqlDatabaseManager {
                 }
             }
             if (updated != 1) {
-                conn.rollback();
                 throw new ConcurrentModificationException("Stale VIP snapshot for " + uuid);
             }
             Set<String> currentGrantIds = new HashSet<>();
@@ -736,11 +751,18 @@ public final class SqlDatabaseManager {
                 insert.setString(4, GSON.toJson(registry.getVips()));
                 insert.executeUpdate();
             }
-            conn.commit();
-            conn.setAutoCommit(true);
             registry.setVersion(expectedVersion + 1);
-        } catch (SQLException e) {
-            throw new RuntimeException("[EasyVip-SQL] Error updating VIPs for " + uuid, e);
+    }
+
+    public static PlayerVipRegistry lockPlayerVips(Connection conn, UUID uuid, String name) throws SQLException {
+        ensureV2Player(conn, uuid, name, null, System.currentTimeMillis());
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT player_name, active_entitlement_id, version FROM easyvip_players WHERE player_uuid = ? FOR UPDATE")) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw new SQLException("missing_player");
+                return readV2Registry(conn, uuid, rs.getString("player_name"), rs.getString("active_entitlement_id"), rs.getLong("version"));
+            }
         }
     }
 

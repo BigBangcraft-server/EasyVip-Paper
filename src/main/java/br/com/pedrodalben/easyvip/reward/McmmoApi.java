@@ -21,11 +21,37 @@ import org.bukkit.entity.Player;
  * de experiência do mcMMO. O mcMMO converte XP em níveis normalmente (RetroMode
  * ativo no servidor).
  */
-final class McmmoApi {
+public final class McmmoApi {
 
     private static final String API_CLASS = "com.gmail.nossr50.api.ExperienceAPI";
 
     private McmmoApi() {
+    }
+
+    /**
+     * Habilidades abrangidas pelo `addxp <player> all` na versão instalada:
+     * SkillAPI.getNonChildSkills(). Fallback para as 5 habilidades de coleta.
+     */
+    public static java.util.List<String> eligibleSkills() {
+        try {
+            Class<?> skillApi = Class.forName("com.gmail.nossr50.api.SkillAPI");
+            Method method = skillApi.getMethod("getNonChildSkills");
+            Object result = method.invoke(null);
+            if (result instanceof java.util.List<?> list) {
+                java.util.List<String> skills = new java.util.ArrayList<>();
+                for (Object value : list) {
+                    if (value != null) {
+                        skills.add(String.valueOf(value));
+                    }
+                }
+                if (!skills.isEmpty()) {
+                    return java.util.List.copyOf(skills);
+                }
+            }
+        } catch (Throwable error) {
+            logOnce("getNonChildSkills", "*", error);
+        }
+        return java.util.List.of();
     }
 
     static boolean available() {
@@ -78,6 +104,22 @@ final class McmmoApi {
         } catch (Throwable error) {
             logOnce("addRawXP", skill, error);
             return false;
+        }
+    }
+
+    /** XP atual dentro do nível (raw). -1 quando indisponível. */
+    static float xp(Player online, UUID uuid, String skill) {
+        try {
+            Class<?> api = Class.forName(API_CLASS);
+            if (online != null && online.isOnline()) {
+                Method method = api.getMethod("getXPRaw", Player.class, String.class);
+                return ((Number) method.invoke(null, online, skill)).floatValue();
+            }
+            Method method = api.getMethod("getOfflineXPRaw", UUID.class, String.class);
+            return ((Number) method.invoke(null, uuid, skill)).floatValue();
+        } catch (Throwable error) {
+            logOnce("getXPRaw", skill, error);
+            return -1f;
         }
     }
 

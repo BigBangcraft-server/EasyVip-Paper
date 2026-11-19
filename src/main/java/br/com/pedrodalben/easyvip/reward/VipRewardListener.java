@@ -100,6 +100,15 @@ public final class VipRewardListener implements Listener {
         String name = player.getName();
         Bukkit.getScheduler().runTaskLater(plugin, () -> reconcileOnJoin(player, uuid, name),
                 JOIN_RETRY_DELAY_TICKS);
+        // O perfil do mcMMO pode demorar; tenta converter o XP bancado mais tarde.
+        Bukkit.getScheduler().runTaskLater(plugin, () -> flushOnly(player, uuid), 200L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> flushOnly(player, uuid), 400L);
+    }
+
+    private void flushOnly(Player player, UUID uuid) {
+        if (player.isOnline()) {
+            VipRewardService.flushBankedXp(player, uuid);
+        }
     }
 
     private void reconcileOnJoin(Player player, UUID uuid, String name) {
@@ -121,5 +130,11 @@ public final class VipRewardListener implements Listener {
         }
         // Concessões offline ficam bancadas em XP; isso converte em níveis já.
         VipRewardService.flushBankedXp(player, uuid);
+        // Ativação offline/pendente: entrega o kit de ativação do tier ativo.
+        String activeTier = br.com.pedrodalben.easyvip.kit.KitBridge.activeVipTier(uuid);
+        var tier = br.com.pedrodalben.easyvip.config.EasyVipConfig.tiers.list.get(activeTier);
+        if (tier != null && tier.commands.activate.isEmpty() && VipRewardService.isKitTier(activeTier)) {
+            br.com.pedrodalben.easyvip.kit.KitBridge.deliverActivationKit(player, activeTier);
+        }
     }
 }

@@ -85,6 +85,35 @@ public final class VipRewardService {
     public static void init(Path dataDir) {
         McmmoGrantStore.init(dataDir);
         DailyKitLedger.init(dataDir);
+        seedLegacyHistoryToAllSkills();
+    }
+
+    /**
+     * Migração da regra antiga (5 skills) para o ALL: quem já tinha benefício
+     * registrado recebe as demais habilidades no MESMO acumulado, sem XP novo.
+     */
+    private static void seedLegacyHistoryToAllSkills() {
+        try {
+            java.util.List<String> skills = McmmoApi.eligibleSkills();
+            int seeded = 0;
+            for (UUID uuid : McmmoGrantStore.knownPlayers()) {
+                Map<String, Integer> applied = McmmoGrantStore.appliedXp(uuid);
+                int max = applied.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+                if (max <= 0) {
+                    continue;
+                }
+                String tier = max >= 80_000 ? "vip_bigbang" : (max >= 40_000 ? "vip_cosmico" : "vip_estelar");
+                seeded += McmmoGrantStore.seedApplied(uuid, skills, max, tier,
+                        "migracao etapa9: beneficio antigo equiparado ao ALL (sem XP adicional)");
+            }
+            if (seeded > 0) {
+                Bukkit.getLogger().info("[EasyVip-Rewards] Migração ALL: " + seeded
+                        + " linhas de skills sem histórico marcadas como APPLIED (sem XP novo).");
+            }
+        } catch (Throwable error) {
+            Bukkit.getLogger().warning("[EasyVip-Rewards] Migração ALL falhou: "
+                    + error.getClass().getSimpleName());
+        }
     }
 
     /** Concede o delta de XP do tier. Idempotente: nunca reduz nem duplica. */
@@ -114,7 +143,8 @@ public final class VipRewardService {
         List<String> ambiguous = new ArrayList<>();
         boolean error = false;
 
-        for (String skill : McmmoBonusRules.SKILLS) {
+        for (String rawSkill : McmmoApi.eligibleSkills()) {
+            String skill = McmmoBonusRules.canonicalSkill(rawSkill);
             int already = granted.getOrDefault(skill, 0);
             int delta = McmmoBonusRules.delta(already, target);
             if (delta <= 0) {
@@ -135,9 +165,9 @@ public final class VipRewardService {
                 continue;
             }
 
-            int probe = McmmoApi.probe(online, uuid, skill);
-            if (probe < 0) {
-                // API não foi chamada: retry é seguro (login/admin).
+            int beforeLevel = McmmoApi.probe(online, uuid, skill);
+            float beforeXp = McmmoApi.xp(online, uuid, skill);
+            if (beforeLevel < 0 || beforeXp < 0) {
                 McmmoGrantStore.fail(uuid, skill, target, already,
                         "perfil mcMMO indisponível antes da concessão");
                 failed.add(skill);
@@ -145,9 +175,23 @@ public final class VipRewardService {
             }
             boolean invoked = McmmoApi.addXp(online, uuid, skill, delta);
             if (!invoked) {
-                // Chamada falhou; não há como provar que nada foi aplicado.
                 McmmoGrantStore.markAmbiguous(uuid, skill, target, already,
                         "addRawXP falhou; verificar XP no mcMMO antes de reexecutar");
+                ambiguous.add(skill);
+                continue;
+            }
+            int afterLevel = McmmoApi.probe(online, uuid, skill);
+            float afterXp = McmmoApi.xp(online, uuid, skill);
+            if (afterLevel < 0 || afterXp < 0) {
+                McmmoGrantStore.markAmbiguous(uuid, skill, target, already,
+                        "XP concedido, mas a verificação pós-concessão falhou");
+                ambiguous.add(skill);
+                continue;
+            }
+            boolean progressed = afterLevel > beforeLevel || afterXp > beforeXp + 0.001f;
+            if (!progressed) {
+                McmmoGrantStore.markAmbiguous(uuid, skill, target, already,
+                        "XP não progrediu na verificação pós-concessão");
                 ambiguous.add(skill);
                 continue;
             }
@@ -254,7 +298,8 @@ public final class VipRewardService {
         Map<String, Integer> totals = new LinkedHashMap<>();
         List<String> failed = new ArrayList<>();
         List<String> ambiguous = new ArrayList<>();
-        for (String skill : McmmoBonusRules.SKILLS) {
+        for (String rawSkill : McmmoApi.eligibleSkills()) {
+            String skill = McmmoBonusRules.canonicalSkill(rawSkill);
             int probe = McmmoApi.probe(online, uuid, skill);
             if (probe < 0) {
                 failed.add(skill);
@@ -302,9 +347,12 @@ public final class VipRewardService {
         if (applied.isEmpty()) {
             return;
         }
-        for (String skill : McmmoBonusRules.SKILLS) {
+        for (String rawSkill : McmmoApi.eligibleSkills()) {
+            String skill = McmmoBonusRules.canonicalSkill(rawSkill);
             if (applied.getOrDefault(skill, 0) > 0) {
-                McmmoApi.addXp(player, uuid, skill, 1);
+                if (McmmoApi.probe(player, uuid, skill) >= 0) {
+                    McmmoApi.addXp(player, uuid, skill, 1);
+                }
             }
         }
     }
@@ -351,7 +399,8 @@ public final class VipRewardService {
         }
         if (target > 0) {
             boolean complete = true;
-            for (String skill : McmmoBonusRules.SKILLS) {
+            for (String rawSkill : McmmoApi.eligibleSkills()) {
+                String skill = McmmoBonusRules.canonicalSkill(rawSkill);
                 if (McmmoBonusRules.delta(applied.getOrDefault(skill, 0), target) > 0) {
                     complete = false;
                     break;
@@ -443,7 +492,8 @@ public final class VipRewardService {
                 continue;
             }
             int missing = 0;
-            for (String skill : McmmoBonusRules.SKILLS) {
+            for (String rawSkill : McmmoApi.eligibleSkills()) {
+                String skill = McmmoBonusRules.canonicalSkill(rawSkill);
                 missing += McmmoBonusRules.delta(applied.getOrDefault(skill, 0), target);
             }
             if (missing == 0) {
@@ -485,7 +535,7 @@ public final class VipRewardService {
         if (claim == null || claim.lastClaimAt <= 0L) {
             return "§7Kit diário de §f" + playerName + "§7: nunca resgatado (disponível).";
         }
-        long next = claim.lastClaimAt + McmmoBonusRules.DAILY_COOLDOWN_MILLIS;
+        long next = claim.lastClaimAt + McmmoBonusRules.dailyCooldownMillis();
         return "§7Kit diário de §f" + playerName + "§7: último §f"
                 + FMT.format(Instant.ofEpochMilli(claim.lastClaimAt)) + "§7, tier §f" + claim.tierId
                 + "§7, próximo §f" + FMT.format(Instant.ofEpochMilli(next))
@@ -538,6 +588,6 @@ public final class VipRewardService {
     }
 
     static boolean isKitTier(String tierId) {
-        return KitContent.KIT_TIERS.contains(tierId);
+        return McmmoBonusRules.isKitTier(tierId);
     }
 }

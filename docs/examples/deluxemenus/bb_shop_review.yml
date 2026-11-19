@@ -1,0 +1,61 @@
+menu_title: '&5&lBigBangCraft &8| &fRevisar compra'
+size: 27
+open_requirement:
+  requirements:
+    draft:
+      type: string equals
+      input: '%easyvip_shop_review_ready%'
+      output: 'true'
+items:
+  border:
+    material: BLACK_STAINED_GLASS_PANE
+    slots: [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26]
+    display_name: '&8 '
+  order:
+    material: PAPER
+    slot: 4
+    display_name: '&f%easyvip_shop_review_product%'
+    lore:
+      - '&7Valor: &a%easyvip_shop_review_price%'
+      - '&7Jogador: &f%easyvip_shop_review_player%'
+      - '&7Servidor: &f%easyvip_shop_review_server%'
+      - '&7Duração do VIP: &f%easyvip_shop_review_duration%'
+      - '&7E-mail do código: &f%easyvip_shop_review_email%'
+      - '&7O pagamento fica disponível por 24 horas.'
+  change:
+    material: ARROW
+    slot: 11
+    display_name: '&eTrocar produto'
+    lore: ['&7Voltar à loja e descartar esta seleção.']
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_menu%'
+  legal:
+    material: WRITABLE_BOOK
+    slot: 13
+    display_name: '&fTermos, privacidade e reembolso'
+    lore: ['&7Receba os links no seu chat privado.']
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_documentos%'
+  confirm:
+    material: LIME_CONCRETE
+    slot: 15
+    display_name: '&a&lAceitar documentos e confirmar'
+    lore:
+      - '&7O link do Mercado Pago aparecerá no chat.'
+      - '&7Você escolhe como pagar no site.'
+    left_click_requirement:
+      requirements:
+        draft:
+          type: string equals
+          input: '%easyvip_shop_review_ready%'
+          output: 'true'
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_confirmar% %easyvip_shop_review_id%'
+  close:
+    material: BARRIER
+    slot: 22
+    display_name: '&cFechar'
+    left_click_commands: ['[close]']
