@@ -19,7 +19,6 @@ import br.com.pedrodalben.easyvip.config.EasyVipConfig;
 import br.com.pedrodalben.easyvip.persistence.PersistenceManager;
 import br.com.pedrodalben.easyvip.reward.DailyKitLedger;
 import br.com.pedrodalben.easyvip.reward.McmmoBonusRules;
-import me.clip.placeholderapi.PlaceholderAPI;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 
 /**
@@ -48,7 +47,7 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
  *    (preservado da fase 4; o campo legado "mcmmo" só é lido para reconciliação).
  *  - easyvip_daily_kit_claims (SQL) / daily_kit_history.json: cooldown diário.
  */
-public final class KitBridge extends PlaceholderExpansion {
+public final class KitBridge {
 
     public static final String PREFIX = "§7[§eEasyVip§7] ";
     private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
@@ -81,7 +80,7 @@ public final class KitBridge extends PlaceholderExpansion {
         br.com.pedrodalben.easyvip.reward.ActivationKitLedger.init(dataDir, dataFile);
         try {
             if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-                new KitBridge().register();
+                new Expansion().register();
                 owner.getLogger().info("[KitBridge] Expansion %easyvip_*% registrada (gate dos kits do PlayerKits 2).");
             } else {
                 owner.getLogger().warning("[KitBridge] PlaceholderAPI ausente: kits do PlayerKits 2 ficarão bloqueados (fail-closed).");
@@ -549,80 +548,83 @@ public final class KitBridge extends PlaceholderExpansion {
 
     // ─── PlaceholderExpansion (%easyvip_*) ────────────────────
 
-    @Override
-    public String getIdentifier() {
-        return "easyvip";
-    }
+    // Only resolve the optional PAPI superclass when the plugin is present.
+    public static final class Expansion extends PlaceholderExpansion {
+        @Override
+        public String getIdentifier() {
+            return "easyvip";
+        }
 
-    @Override
-    public String getAuthor() {
-        return "BigBangCraft";
-    }
+        @Override
+        public String getAuthor() {
+            return "BigBangCraft";
+        }
 
-    @Override
-    public String getVersion() {
-        return "1.1.0";
-    }
+        @Override
+        public String getVersion() {
+            return "1.1.0";
+        }
 
-    @Override
-    public boolean persist() {
-        return true;
-    }
+        @Override
+        public boolean persist() {
+            return true;
+        }
 
-    @Override
-    public String onPlaceholderRequest(Player player, String params) {
-        if (player == null) {
-            if (params.startsWith("kit_ready") || params.startsWith("daily_ready")
-                    || params.startsWith("activation_ready")) {
-                return "false";
+        @Override
+        public String onPlaceholderRequest(Player player, String params) {
+            if (player == null) {
+                if (params.startsWith("kit_ready") || params.startsWith("daily_ready")
+                        || params.startsWith("activation_ready")) {
+                    return "false";
+                }
+                if (params.startsWith("activation_status")) {
+                    return "sem VIP";
+                }
+                return "none";
             }
-            if (params.startsWith("activation_status")) {
-                return "sem VIP";
+            UUID uuid = player.getUniqueId();
+            if (params.startsWith("shop_")) {
+                return br.com.pedrodalben.easyvip.webstore.ShopService.menuValue(uuid, params.substring("shop_".length()));
             }
-            return "none";
-        }
-        UUID uuid = player.getUniqueId();
-        if (params.startsWith("shop_")) {
-            return br.com.pedrodalben.easyvip.webstore.ShopService.menuValue(uuid, params.substring("shop_".length()));
-        }
-        // Estado de cooldown é lido direto da memória: nunca fica 5s "pronto"
-        // depois de um resgate (evita segundo kit por cache expirado).
-        switch (params) {
-            case "kit_ready":
-                return isKitReady(uuid) ? "true" : "false";
-            case "kit_next": {
-                long next = nextKitAt(uuid);
-                return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+            // Estado de cooldown é lido direto da memória: nunca fica 5s "pronto"
+            // depois de um resgate (evita segundo kit por cache expirado).
+            switch (params) {
+                case "kit_ready":
+                    return isKitReady(uuid) ? "true" : "false";
+                case "kit_next": {
+                    long next = nextKitAt(uuid);
+                    return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+                }
+                case "activation_ready":
+                    return activationReady(uuid) ? "true" : "false";
+                case "activation_status":
+                    return activationStatus(uuid);
+                case "daily_ready":
+                    return DailyKitLedger.isReady(uuid) ? "true" : "false";
+                case "daily_next": {
+                    long next = DailyKitLedger.nextClaimAt(uuid);
+                    return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+                }
+                default:
+                    break;
             }
-            case "activation_ready":
-                return activationReady(uuid) ? "true" : "false";
-            case "activation_status":
-                return activationStatus(uuid);
-            case "daily_ready":
-                return DailyKitLedger.isReady(uuid) ? "true" : "false";
-            case "daily_next": {
-                long next = DailyKitLedger.nextClaimAt(uuid);
-                return next == 0L ? "agora" : FMT.format(Instant.ofEpochMilli(next));
+            String key = uuid + "|" + params;
+            long now = System.currentTimeMillis();
+            if (now - cacheLoadedAt > CACHE_TTL_MILLIS) {
+                cache.clear();
+                cacheLoadedAt = now;
             }
-            default:
-                break;
-        }
-        String key = uuid + "|" + params;
-        long now = System.currentTimeMillis();
-        if (now - cacheLoadedAt > CACHE_TTL_MILLIS) {
-            cache.clear();
-            cacheLoadedAt = now;
-        }
-        String cached = cache.get(key);
-        if (cached != null) return cached;
+            String cached = cache.get(key);
+            if (cached != null) return cached;
 
-        String value;
-        switch (params) {
-            case "active_tier" -> value = activeVipTier(uuid);
-            case "in_combat" -> value = inCombat(player) ? "true" : "false";
-            default -> value = null;
+            String value;
+            switch (params) {
+                case "active_tier" -> value = activeVipTier(uuid);
+                case "in_combat" -> value = inCombat(player) ? "true" : "false";
+                default -> value = null;
+            }
+            if (value != null) cache.put(key, value);
+            return value;
         }
-        if (value != null) cache.put(key, value);
-        return value;
     }
 }

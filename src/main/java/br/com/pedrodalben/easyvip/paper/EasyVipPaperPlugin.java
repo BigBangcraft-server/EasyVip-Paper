@@ -291,6 +291,7 @@ public final class EasyVipPaperPlugin extends JavaPlugin {
     public void onDisable() {
         getLogger().info("Disabling EasyVip...");
 
+        br.com.pedrodalben.easyvip.command.ShopCommands.clearMaps();
         br.com.pedrodalben.easyvip.webstore.ShopService.stop();
         WebStoreFulfillmentService.stop();
         WebStoreSyncService.stop();

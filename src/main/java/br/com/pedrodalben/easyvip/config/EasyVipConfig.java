@@ -1217,6 +1217,8 @@ public final class EasyVipConfig {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("enabled", webstore.enabled);
             map.put("shop_enabled", false);
+            map.put("shop_pix_enabled", true);
+            map.put("shop_link_enabled", true);
             map.put("api_url", webstore.apiUrl);
             map.put("api_token", webstore.apiToken);
             map.put("server_id", webstore.serverId);
@@ -1236,6 +1238,8 @@ public final class EasyVipConfig {
         webstore.loadShopMenus(data.get("shop_menus"));
         webstore.enabled = getBoolean(data, "enabled", false);
         webstore.shopEnabled = getBoolean(data, "shop_enabled", false);
+        webstore.shopPixEnabled = getBoolean(data, "shop_pix_enabled", true);
+        webstore.shopLinkEnabled = getBoolean(data, "shop_link_enabled", true);
         webstore.apiUrl = getString(data, "api_url", "http://localhost:3000").replaceAll("/+$", "");
         webstore.apiToken = getString(data, "api_token", "");
         webstore.serverId = getString(data, "server_id", "");

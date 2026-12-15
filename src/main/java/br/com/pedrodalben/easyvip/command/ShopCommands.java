@@ -16,6 +16,10 @@ import static br.com.pedrodalben.easyvip.webstore.ShopMessages.message;
 public final class ShopCommands {
     private ShopCommands() {}
 
+    public static void clearMaps() { PrivatePixMap.clear(); }
+    public static void hideMap(Player player) { PrivatePixMap.close(player, null); }
+
+
     public static String authentication(Player player) {
         if (player == null || !player.isOnline() || Bukkit.getServer() == null) return null;
         if (Bukkit.getOnlineMode()) return "official";
@@ -64,6 +68,16 @@ public final class ShopCommands {
                 VipService.runOnServerAsync(plugin, player, () -> {
                     if (player.isOnline() && (auth == null || authentication(player) != null)) task.run();
                     return null;
+                });
+            }
+            public void closeMap(String order) { onPlayer(() -> PrivatePixMap.close(player, order)); }
+            public void map(String order, byte[] colors, long expires, String info) {
+                onPlayer(() -> {
+                    if (PrivatePixMap.open(player, order, colors, expires)) {
+                        send(info, "run", br.com.pedrodalben.easyvip.config.EasyVipConfig.webstore.shopCommand("fecharpix"));
+                    } else {
+                        send(message("pix_display_failed"), "run", br.com.pedrodalben.easyvip.config.EasyVipConfig.webstore.shopCommand("compras"));
+                    }
                 });
             }
             public void send(String text, String action, String value) {

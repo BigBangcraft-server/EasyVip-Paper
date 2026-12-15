@@ -21,9 +21,12 @@ public final class ShopService {
         String authMethod();
         void send(String text, String action, String value);
         void activate(String code);
+        default void map(String order, byte[] colors, long expires, String info) {}
+        default void closeMap(String order) {}
         default void openMenu(String command, Runnable fallback) { fallback.run(); }
     }
 
+    private static final Map<UUID, UUID> MAP_REQUESTS = new ConcurrentHashMap<>();
     private static final Map<UUID, Session> SESSIONS = new ConcurrentHashMap<>();
     private static final Map<UUID, Audience> PLAYERS = new ConcurrentHashMap<>();
     private static final Map<String, String> NOTIFICATIONS = new ConcurrentHashMap<>();
@@ -50,6 +53,7 @@ public final class ShopService {
         volatile String sku;
         volatile String email;
         String requestId;
+        String replaceAttempt;
         volatile boolean submitted;
         Session(boolean useMenus) { this.useMenus = useMenus; }
 
@@ -77,31 +81,54 @@ public final class ShopService {
             catch (InterruptedException error) { Thread.currentThread().interrupt(); }
         }
         SensitiveCommandLogFilter.remove();
-        worker = null; SESSIONS.clear(); PLAYERS.clear(); NOTIFICATIONS.clear(); retryAt = 0; failures = 0;
+        worker = null; MAP_REQUESTS.clear(); SESSIONS.clear(); PLAYERS.clear(); NOTIFICATIONS.clear(); retryAt = 0; failures = 0;
     }
 
     public static void observe(Audience player) {
         if (player.authMethod() == null) return;
         if (PLAYERS.putIfAbsent(player.uuid(), player) != null) return;
         execute(player, () -> {
-            boolean available = ShopLedger.requests(player.uuid(), 20).stream().anyMatch(entry -> entry.has("purchase") && ready(entry.getAsJsonObject("purchase")) && "ready".equals(ShopLedger.state(player.uuid(), text(entry.getAsJsonObject("purchase"), "order_number"))));
+            var local = ShopLedger.requests(player.uuid(), 20);
+            if (local.isEmpty()) return;
+            // Refresh before the first notification. Reconnecting is never an
+            // instruction to reopen the map or to reveal a code in chat.
+            try {
+                var purchases = request("purchases/query", identity(player)).getAsJsonArray("purchases");
+                for (var value : purchases) {
+                    var current = value.getAsJsonObject();
+                    if (!player.uuid().toString().equals(text(current, "minecraft_uuid"))
+                            || !EasyVipConfig.fulfillment.serverId.equals(text(current, "server_id"))) continue;
+                    ShopLedger.update(current);
+                    if ("pending_payment".equals(text(current, "status"))) notifyChange(player, current);
+                }
+                local = ShopLedger.requests(player.uuid(), 20);
+            } catch (Exception offline) { /* previously issued keys remain available */ }
+            boolean available = local.stream().anyMatch(entry -> entry.has("purchase") && ready(entry.getAsJsonObject("purchase")) && "ready".equals(ShopLedger.state(player.uuid(), text(entry.getAsJsonObject("purchase"), "order_number"))));
             if (available) player.send(message("available"), "run", cmd("compras"));
         });
     }
 
     public static void forget(UUID uuid) {
-        PLAYERS.remove(uuid); SESSIONS.remove(uuid); COMMAND_TIMES.remove(uuid);
+        MAP_REQUESTS.remove(uuid); PLAYERS.remove(uuid); SESSIONS.remove(uuid); COMMAND_TIMES.remove(uuid);
         PaidVipActivation.forget(uuid);
     }
 
     public static boolean command(Audience player, String[] args) {
         if (player.authMethod() == null) { player.send(message("authentication"), null, null); return true; }
+        String action = args.length == 0 ? "" : EasyVipConfig.webstore.resolveShopCommand(args[0]);
+        if ("fecharpix".equals(action)) {
+            MAP_REQUESTS.remove(player.uuid());
+            player.closeMap(null);
+            player.send(message("pix_closed"), "run", cmd("compras"));
+            return true;
+        }
         long now = System.currentTimeMillis();
         Long previous = COMMAND_TIMES.put(player.uuid(), now);
         if (previous != null && now - previous < 750) { player.send(message("throttle"), null, null); return true; }
         PLAYERS.put(player.uuid(), player);
         String sub = args.length == 0 ? "comprar" : EasyVipConfig.webstore.resolveShopCommand(args[0]);
-        boolean newSale = Set.of("comprar", "pagina", "email", "confirmar", "voltar", "menu", "documentos", "revisao").contains(sub);
+        if (Set.of("comprar", "menu", "voltar").contains(sub)) MAP_REQUESTS.remove(player.uuid());
+        boolean newSale = Set.of("comprar", "pagina", "email", "confirmar", "pagarpix", "trocarpagamento", "voltar", "menu", "documentos", "revisao").contains(sub);
         if (newSale && !EasyVipConfig.webstore.shopEnabled) {
             player.send(message("disabled"), null, null); return true;
         }
@@ -151,9 +178,42 @@ public final class ShopService {
                     player.send(message("return_to_review"), "run", cmd("revisao"));
                 }
             }
-            case "confirmar" -> {
+            case "pix" -> {
+                if (args.length != 2 || !isId(args[1])) { player.send(message("pix_display_failed"), "run", cmd("compras")); return true; }
+                UUID intent = beginMap(player);
+                execute(player, () -> openMap(player, args[1], intent));
+            }
+            case "trocarpagamento" -> {
+                if (args.length != 2 || !isId(args[1])) { player.send(message("payment_unavailable"), null, null); return true; }
+                UUID intent = beginMap(player);
+                player.closeMap(null);
+                execute(player, () -> {
+                    JsonObject body = identity(player);
+                    body.addProperty("attempt_id", args[1]);
+                    JsonObject response = request("switch", body);
+                    if (!player.uuid().toString().equals(text(response, "minecraft_uuid"))) return;
+                    if (flag(response, "renewal_required")) {
+                        if (!MAP_REQUESTS.remove(player.uuid(), intent)) return;
+                        Session draft = new Session(true);
+                        draft.catalog = request("catalog", identity(player));
+                        draft.replaceAttempt = args[1];
+                        SESSIONS.put(player.uuid(), draft);
+                        player.send(message("renew_pix"), null, null);
+                        choose(player, draft, draft.catalog, text(response, "sku"));
+                    } else {
+                        show(player, response);
+                        if ("link".equals(text(response, "channel"))) awaitPix(player, text(response, "request_id"), intent);
+                        else MAP_REQUESTS.remove(player.uuid(), intent);
+                    }
+                });
+            }
+            case "confirmar", "pagarpix" -> {
                 Session session = session(player);
                 if (session == null || session.email == null || session.sku == null) { player.send(message("review_required"), null, null); return true; }
+                boolean pix = "pagarpix".equals(sub);
+                if ((pix && args.length != 2) || !enabled(session, pix ? "pix" : "link")) {
+                    player.send(message("payment_unavailable"), "run", cmd("revisao")); return true;
+                }
                 if (args.length > 1 && !args[1].equals(String.valueOf(session.reviewId))) {
                     player.send(message("stale_confirmation"), null, null);
                     return true;
@@ -163,16 +223,20 @@ public final class ShopService {
                     session.submitted = true; session.requestId = UUID.randomUUID().toString();
                 }
                 JsonObject body = identity(player);
+                if (pix) body.addProperty("channel", "pix");
+                if (session.replaceAttempt != null) body.addProperty("replace_attempt", session.replaceAttempt);
                 body.addProperty("request_id", session.requestId); body.addProperty("sku", session.sku);
                 body.addProperty("email", session.email); body.addProperty("catalog_revision", text(session.catalog, "catalog_revision"));
                 JsonArray accepted = new JsonArray();
                 for (var doc : session.catalog.getAsJsonArray("legal_documents")) accepted.add(doc.getAsJsonObject().get("id"));
                 body.add("accepted_legal_document_ids", accepted);
+                UUID intent = pix ? beginMap(player) : null;
                 String auth = player.authMethod(); String sku = session.sku;
                 execute(player, () -> {
                     try {
                         ShopLedger.remember(session.requestId, player.uuid(), player.name(), auth, sku);
-                        JsonObject purchase = request("checkouts", body); ShopLedger.update(session.requestId, purchase); show(player, purchase);
+                        JsonObject purchase = request("checkouts", body);
+                        handleCheckout(player, session.requestId, purchase, intent);
                     } finally { session.email = null; }
                 });
             }
@@ -294,10 +358,14 @@ public final class ShopService {
         if (email == null || SESSIONS.get(player.uuid()) != session || session.submitted) return;
         JsonObject item = product(session.catalog, session.sku);
         player.send(message("review", "product", text(item, "name"), "price", money(item.get("price_cents").getAsLong()),
-                "server", EasyVipConfig.fulfillment.serverId, "player", player.name()), null, null);
+                "server", EasyVipConfig.fulfillment.serverId, "player", player.name(), "duration",
+                text(item, "duration_days").isEmpty() ? "" : message("menu_duration", "days", text(item, "duration_days"))), null, null);
         player.send(message("email_review", "email", maskEmail(email)), null, null);
         legalDocuments(player, session);
-        player.send(message("accept"), "run", cmd("confirmar") + " " + session.reviewId);
+        if (enabled(session, "pix")) player.send(message(session.replaceAttempt != null ? "renew_accept" : "accept_pix"),
+                "run", cmd("pagarpix") + " " + session.reviewId);
+        if (enabled(session, "link")) player.send(message(enabled(session, "pix") ? "accept_link" : "accept"),
+                "run", cmd("confirmar") + " " + session.reviewId);
         player.send(message("change_product"), "run", cmd(session.useMenus ? "menu" : "voltar"));
     }
 
@@ -331,6 +399,9 @@ public final class ShopService {
         String email = draft == null ? null : draft.email;
         boolean ready = catalog != null && draft.reviewId != null && email != null && !draft.submitted;
         if (field.equals("review_ready")) return Boolean.toString(ready);
+        if (field.equals("review_pix")) return Boolean.toString(ready && enabled(draft, "pix"));
+        if (field.equals("review_link")) return Boolean.toString(ready && enabled(draft, "link"));
+        if (field.equals("review_renew")) return Boolean.toString(ready && draft.replaceAttempt != null);
         if (!ready) return "";
         var item = product(catalog, draft.sku);
         return switch (field) {
@@ -367,6 +438,92 @@ public final class ShopService {
         return session;
     }
 
+    private static boolean flag(JsonObject json, String key) {
+        return json.has(key) && !json.get(key).isJsonNull() && json.get(key).getAsBoolean();
+    }
+
+    private static boolean enabled(Session draft, String channel) {
+        if ("link".equals(channel) && (!EasyVipConfig.webstore.shopLinkEnabled || draft.replaceAttempt != null)) return false;
+        if ("pix".equals(channel) && !EasyVipConfig.webstore.shopPixEnabled) return false;
+        if (!draft.catalog.has("payment_channels")) return "link".equals(channel);
+        return draft.catalog.getAsJsonArray("payment_channels").contains(new JsonPrimitive(channel));
+    }
+
+    private static boolean isId(String id) {
+        try { return UUID.fromString(id).toString().equals(id); }
+        catch (IllegalArgumentException invalid) { return false; }
+    }
+
+    private static UUID beginMap(Audience player) {
+        UUID intent = UUID.randomUUID();
+        MAP_REQUESTS.put(player.uuid(), intent);
+        return intent;
+    }
+
+    private static void handleCheckout(Audience player, String localId, JsonObject purchase, UUID intent) throws Exception {
+        if (!player.uuid().toString().equals(text(purchase, "minecraft_uuid"))) throw new IllegalStateException("purchase_identity_mismatch");
+        if (!flag(purchase, "renewing")) ShopLedger.update(localId, purchase);
+        notifyChange(player, purchase);
+        if (intent == null || !intent.equals(MAP_REQUESTS.get(player.uuid()))) return;
+        if (flag(purchase, "renewing")) awaitPix(player, localId, intent);
+        else if (flag(purchase, "pix_ready")) openMap(player, text(purchase, "attempt_id"), intent);
+        else if ("pix".equals(text(purchase, "channel")) && "pending_payment".equals(text(purchase, "status")))
+            awaitPix(player, text(purchase, "request_id"), intent);
+    }
+
+    private static void awaitPix(Audience player, String requestId, UUID intent) {
+        if (!intent.equals(MAP_REQUESTS.get(player.uuid()))) return;
+        player.send(message("pix_preparing"), "run", cmd("compras"));
+        checkPix(player, requestId, intent, 0);
+    }
+
+    private static void checkPix(Audience player, String requestId, UUID intent, int index) {
+        var executor = worker;
+        if (index >= 5 || executor == null || executor.isShutdown()) {
+            MAP_REQUESTS.remove(player.uuid(), intent);
+            return;
+        }
+        executor.schedule(() -> {
+            if (!intent.equals(MAP_REQUESTS.get(player.uuid()))) return;
+            try {
+                JsonObject body = identity(player);
+                body.addProperty("request_id", requestId);
+                var purchases = request("purchases/query", body).getAsJsonArray("purchases");
+                if (!purchases.isEmpty()) {
+                    var purchase = purchases.get(0).getAsJsonObject();
+                    if (!player.uuid().toString().equals(text(purchase, "minecraft_uuid"))) return;
+                    if (flag(purchase, "pix_ready")) {
+                        openMap(player, text(purchase, "attempt_id"), intent);
+                        return;
+                    }
+                    if (!"pending_payment".equals(text(purchase, "status"))) {
+                        MAP_REQUESTS.remove(player.uuid(), intent);
+                        show(player, purchase);
+                        return;
+                    }
+                }
+            } catch (Exception unavailable) { /* regular synchronization remains active */ }
+            checkPix(player, requestId, intent, index + 1);
+        }, Math.min(1 << index, 5), TimeUnit.SECONDS);
+    }
+
+    private static void openMap(Audience player, String attempt, UUID intent) throws Exception {
+        JsonObject body = identity(player);
+        body.addProperty("attempt_id", attempt);
+        JsonObject data = request("pix", body);
+        if (!player.uuid().toString().equals(text(data, "minecraft_uuid"))
+                || !EasyVipConfig.fulfillment.serverId.equals(text(data, "server_id"))
+                || !attempt.equals(text(data, "attempt_id")) || !withinPaymentDeadline(data, Instant.now())) return;
+        Instant deadline = Instant.parse(text(data, "expires_at"));
+        String formatted = java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+                .withZone(java.time.ZoneId.of("America/Sao_Paulo")).format(deadline);
+        byte[] colors = PixBitmap.colors(text(data, "map_bits"));
+        if (!MAP_REQUESTS.remove(player.uuid(), intent)) return;
+        player.map(text(data, "order_id"), colors, deadline.toEpochMilli(),
+                message("pix_display", "price", money(data.get("amount_cents").getAsLong()), "deadline", formatted,
+                        "order", text(data, "order_number")));
+    }
+
     private static void show(Audience player, JsonObject purchase) {
         if (!player.uuid().toString().equals(text(purchase, "minecraft_uuid"))) return;
         String order = text(purchase, "order_number");
@@ -376,6 +533,7 @@ public final class ShopService {
         String label = switch (status) {
             case "pending_payment" -> switch (text(purchase, "preference_state")) {
                 case "ready" -> message("status.awaiting");
+                case "switching", "renewal_required", "analyzing" -> message("status." + text(purchase, "preference_state"));
                 case "failed", "manual_review" -> message("status.preference_review");
                 default -> message("status.preparing");
             };
@@ -391,7 +549,17 @@ public final class ShopService {
         if ("used".equals(localState)) label = message("status.used");
         else if ("revoked".equals(localState)) label = message("status.revoked");
         else if (Set.of("applying", "manual_review").contains(localState)) label = message("status.activation_review");
+        if (!flag(purchase, "pix_ready") || !withinDeadline) player.closeMap(text(purchase, "order_id"));
         player.send(message("order_status", "order", order, "status", label), null, null);
+        String attempt = text(purchase, "attempt_id");
+        if (status.equals("pending_payment") && withinDeadline && isId(attempt)) {
+            if (flag(purchase, "pix_ready")) player.send(message("view_pix"), "run", cmd("pix") + " " + attempt);
+            String target = text(purchase, "switch_to");
+            if (EasyVipConfig.webstore.shopEnabled && ("pix".equals(target) && EasyVipConfig.webstore.shopPixEnabled ||
+                    "link".equals(target) && EasyVipConfig.webstore.shopLinkEnabled)) {
+                player.send(message("switch_" + target), "run", cmd("trocarpagamento") + " " + attempt);
+            }
+        }
         if (status.equals("pending_payment") && withinDeadline && purchase.has("checkout_url") && !purchase.get("checkout_url").isJsonNull()) {
             String url = text(purchase, "checkout_url");
             if (validCheckoutUrl(url)) player.send(message("pay"), "open", url);
@@ -446,6 +614,13 @@ public final class ShopService {
         return "reward".equals(product.normalizedType()) && reward != null && reward.consumeOnUse && !reward.actions.isEmpty();
     }
 
+    private static void notifyChange(Audience player, JsonObject purchase) {
+        String state = text(purchase, "attempt_id") + ":" + text(purchase, "channel") + ":" +
+                text(purchase, "status") + ":" + text(purchase, "preference_state") + ":" +
+                ready(purchase) + ":" + flag(purchase, "email_sent");
+        if (!state.equals(NOTIFICATIONS.put(text(purchase, "order_id"), state))) show(player, purchase);
+    }
+
     private static void poll() {
         try {
             discovery.run();
@@ -464,10 +639,8 @@ public final class ShopService {
                     var purchase = value.getAsJsonObject();
                     if (!text(entry, "player_uuid").equals(text(purchase, "minecraft_uuid")) || !EasyVipConfig.fulfillment.serverId.equals(text(purchase, "server_id"))) throw new IllegalStateException("purchase_identity_mismatch");
                     ShopLedger.update(text(entry, "request_id"), purchase);
-                    String state = text(purchase, "status") + ":" + text(purchase, "preference_state") + ":" + ready(purchase) + ":" + purchase.get("email_sent").getAsBoolean();
-                    String old = NOTIFICATIONS.put(text(purchase, "order_id"), state);
                     Audience player = PLAYERS.get(UUID.fromString(text(entry, "player_uuid")));
-                    if (player != null && !state.equals(old)) show(player, purchase);
+                    if (player != null) notifyChange(player, purchase);
                 }
             }
             SESSIONS.values().removeIf(draft -> draft.expires < System.currentTimeMillis() && !draft.waitingForChatEmail());

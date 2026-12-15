@@ -9,7 +9,7 @@ open_requirement:
 items:
   border:
     material: BLACK_STAINED_GLASS_PANE
-    slots: [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26]
+    slots: [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 14, 17, 18, 19, 20, 21, 23, 24, 25, 26]
     display_name: '&8 '
   order:
     material: PAPER
@@ -38,10 +38,32 @@ items:
     left_click_commands:
       - '[close]'
       - '[player] %easyvip_shop_command_documentos%'
-  confirm:
-    material: LIME_CONCRETE
+  pix:
+    material: FILLED_MAP
     slot: 15
-    display_name: '&a&lAceitar documentos e confirmar'
+    display_name: '&b&lPagar por Pix no jogo'
+    lore:
+      - '&7Aceitar documentos e mostrar o QR Code privado.'
+      - '&7Na troca com novo pedido, confirma mais 24 horas.'
+    view_requirement:
+      requirements:
+        pix:
+          type: string equals
+          input: '%easyvip_shop_review_pix%'
+          output: 'true'
+    left_click_commands:
+      - '[close]'
+      - '[player] %easyvip_shop_command_pagarpix% %easyvip_shop_review_id%'
+  confirm:
+    view_requirement:
+      requirements:
+        link:
+          type: string equals
+          input: '%easyvip_shop_review_link%'
+          output: 'true'
+    material: LIME_CONCRETE
+    slot: 16
+    display_name: '&a&lAceitar e pagar por link'
     lore:
       - '&7O link do Mercado Pago aparecerá no chat.'
       - '&7Você escolhe como pagar no site.'

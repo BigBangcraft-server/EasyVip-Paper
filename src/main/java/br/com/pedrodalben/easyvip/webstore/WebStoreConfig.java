@@ -11,7 +11,7 @@ public final class WebStoreConfig {
             "key", "package", "admin", "network");
     private static final java.util.List<String> SHOP_ACTIONS =
             java.util.List.of("comprar", "pagina", "email", "confirmar", "compras", "codigo", "ativar", "voltar",
-                    "menu", "documentos", "revisao");
+                    "menu", "documentos", "revisao", "pagarpix", "pix", "fecharpix", "trocarpagamento");
 
     private volatile Map<String, String> shopCommands = defaultShopCommands();
     private volatile Map<String, String> shopMenus = Map.of();
@@ -72,6 +72,8 @@ public final class WebStoreConfig {
 
     public boolean enabled = false;
     public boolean shopEnabled = false;
+    public boolean shopPixEnabled = true;
+    public boolean shopLinkEnabled = true;
     public String apiUrl = "http://localhost:3000";
     public String apiToken = "";
     public String serverId = "";

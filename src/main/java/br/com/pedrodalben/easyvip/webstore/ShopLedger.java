@@ -92,6 +92,16 @@ public final class ShopLedger {
         });
     }
 
+    // Only a fresh, signed response may offer a charge. Old snapshots can
+    // refer to a cancelled preference after another session switches methods.
+    private static JsonObject historySnapshot(JsonObject purchase) {
+        JsonObject snapshot = purchase.deepCopy();
+        for (String key : java.util.List.of("checkout_url", "switch_to", "pix_ready", "map_bits", "pix_payload")) {
+            snapshot.remove(key);
+        }
+        return snapshot;
+    }
+
     public static void update(JsonObject purchase) throws SQLException { update(purchase.get("request_id").getAsString(), purchase); }
 
     public static void update(String localRequest, JsonObject purchase) throws SQLException {
@@ -101,7 +111,7 @@ public final class ShopLedger {
         boolean polling = !terminal && !(codeReady && purchase.get("email_sent").getAsBoolean());
         SqlDatabaseManager.withConnection(conn -> {
             try (PreparedStatement update = conn.prepareStatement("UPDATE easyvip_shop_requests SET state_json=?,checked_at=?,polling=? WHERE request_id=? AND player_uuid=? AND origin_server_id=?")) {
-                update.setString(1, purchase.toString()); update.setLong(2, System.currentTimeMillis());
+                update.setString(1, historySnapshot(purchase).toString()); update.setLong(2, System.currentTimeMillis());
                 update.setBoolean(3, polling); update.setString(4, localRequest); update.setString(5, purchase.get("minecraft_uuid").getAsString()); update.setString(6, EasyVipConfig.fulfillment.serverId);
                 update.executeUpdate();
             }
@@ -134,7 +144,7 @@ public final class ShopLedger {
                         JsonObject entry = new JsonObject();
                         for (String key : List.of("request_id", "player_uuid", "player_name", "auth_method", "sku")) entry.addProperty(key, rows.getString(key));
                         String snapshot = rows.getString("state_json");
-                        if (snapshot != null) entry.add("purchase", JsonParser.parseString(snapshot));
+                        if (snapshot != null) entry.add("purchase", historySnapshot(JsonParser.parseString(snapshot).getAsJsonObject()));
                         result.add(entry);
                     }
                 }

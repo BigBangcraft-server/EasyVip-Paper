@@ -1,23 +1,29 @@
 # Compras no jogo com /easyvip
 
-Implementação EasyVip de 16/11/2026. Nenhum servidor ou pagamento de produção foi alterado por esta implementação.
+EasyVip Paper 1.6.0 para Paper 26.3 e Java 25.
 
 ## Fluxo do jogador
 
-1. `/easyvip` ou `/easyvip comprar`: menu de chat paginado com preço da Store.
-2. Clicar em Comprar, informar `/easyvip email <email>` e revisar produto, jogador, servidor e documentos legais.
-3. O botão **Trocar produto** ou `/easyvip voltar` descarta a revisão e reabre o catálogo. Nenhum pedido é criado até a confirmação.
-4. Confirmar e abrir o link do Mercado Pago. O pedido fica disponível por 24 horas. Depois do prazo, aparece como cancelado por falta de pagamento em **Minhas compras**.
+1. Use `/easyvip menu` para abrir o menu configurado ou `/easyvip comprar` para usar a lista do chat.
+2. Escolha o produto e digite o e-mail diretamente no chat privado da compra. Confira preço, duração, servidor, jogador e documentos.
+3. Trocar produto descarta a revisão. O pedido só é criado ao confirmar.
+4. Aceite os documentos e escolha Pix no jogo ou o link do Mercado Pago. O pedido vence em 24 horas e aparece como cancelado se ficar sem pagamento.
 5. Após aprovação e geração, receber aviso de código disponível e estado de envio do e-mail.
 6. `/easyvip compras`, `/easyvip codigo <pedido>` ou `/easyvip ativar <pedido>`. Se habilitada, confirmação de resgate continua em `/easyvip confirm`.
 
 Código pessoal de uso único, sem validade própria; VIP conta a partir da ativação. Pacotes só podem apontar para reward keys locais consumíveis. E-mail não concede acesso à conta do site. E-mail incorreto pode ser corrigido pelo suporte após comprovação; não criar outro pagamento como tentativa de recuperação.
 
+## Pix e troca de pagamento
+
+O menu de revisão usa `%easyvip_shop_review_pix%` e `%easyvip_shop_review_link%` para exibir os canais disponíveis. Mantenha o identificador da revisão em cada confirmação. Os comandos são `pagarpix <review_id>` e `confirmar <review_id>`. O menu de exemplo requer PlaceholderAPI, DeluxeMenus e as duas ações `dm open bb_shop_catalog` e `dm open bb_shop_review` na lista de comandos permitidos. Atualize o exemplo de revisão ao instalar sobre uma versão que só oferecia o link.
+
+O mapa aparece apenas para o comprador. Olhe para baixo, aguarde os avisos do chat desaparecerem e escaneie com o aplicativo do banco. Agache ou troque de slot para fechar. Em Minhas compras, o jogador pode reabrir o QR vigente. O comando `trocarpagamento <attempt_id>` solicita a troca à Webstore. A próxima cobrança aguarda o encerramento confirmado da anterior. Abaixo de 30 minutos, trocar de link para Pix exige aceitar uma nova compra de 24 horas. As mensagens podem ser alteradas em `shop_messages.yml`.
+
 ## Implantação gradual
 
 1. Fazer backup dos bancos da Store e do EasyVip e preservar as configurações atuais. Usar os patches gerados sobre a base consolidada; não substituir alterações anteriores de produção.
 2. Em homologação, aplicar a migration Rails, iniciar workers das filas payments/fulfillment/mailers/default e o scheduler recorrente. Verificar Redis compartilhado privado, HTTPS e sincronização de relógio. Não usar segredos de produção em testes.
-3. Instalar o JAR certo: EasyVip Paper 1.5.0 (Paper 26.3/Java 25), EasyVip NeoForge ou Fabric 1.2.0 (MC 1.21.1/Java 21). Forge depende de port separado.
+3. Use o JAR EasyVip Paper 1.6.0 neste servidor. As versões Forge, NeoForge e Fabric 1.4.0 são distribuídas pelo projeto EasyVip Modded para Minecraft 1.21.1 e Java 21.
 4. Manter shop flags desligados, confirmar o fulfillment já existente e a autenticação do jogador. Na Store, o flag ENV usa o mesmo prefixo da credencial do destino. Usar as credenciais já provisionadas, sem publicá-las.
 5. Liberar um SKU de homologação nas três travas: ENV por servidor, disponibilidade de produto no admin e flags local/global no plugin. Conferir preço BRL, tier/duração, actions e destino. Nunca executar ações comerciais enviadas pela web: o SKU só escolhe uma definição local revisada.
 6. Fazer compra oficial com contas de teste do Mercado Pago, e-mail de teste controlado e aplicação em sandbox. Confirmar approve/pending/reject, duplicação de webhook, timeout/reinício, e-mail indisponível, resgate simultâneo e estorno. A simulação automatizada não substitui esta etapa.
@@ -26,11 +32,13 @@ Código pessoal de uso único, sem validade própria; VIP conta a partir da ativ
 
 ## Exemplo de acréscimos no webstore.toml
 
-Mesclar ao arquivo existente. O servidor precisa de SQL e fulfillment funcional. Flags são false por padrão.
+Mesclar ao arquivo existente. O servidor precisa de SQL e fulfillment funcional. As vendas começam desligadas. Os canais só aparecem quando liberados pelo servidor e pela Webstore.
 
 ```toml
 # raiz
 shop_enabled = false
+shop_pix_enabled = true
+shop_link_enabled = true
 
 [products.survival-vip-estelar-30d]
 shop_enabled = false
@@ -51,6 +59,10 @@ comprar = "loja"
 pagina = "pagina"
 email = "email"
 confirmar = "confirmar"
+pagarpix = "pagarpix"
+pix = "pix"
+fecharpix = "fecharpix"
+trocarpagamento = "trocarpagamento"
 compras = "compras"
 codigo = "codigo"
 ativar = "ativar"

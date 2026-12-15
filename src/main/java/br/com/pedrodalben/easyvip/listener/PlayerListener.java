@@ -37,6 +37,7 @@ public final class PlayerListener implements Listener {
 
     @org.bukkit.event.EventHandler
     public void onShopPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        br.com.pedrodalben.easyvip.command.ShopCommands.hideMap(event.getPlayer());
         ShopService.forget(event.getPlayer().getUniqueId());
     }
 
