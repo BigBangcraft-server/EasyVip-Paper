@@ -28,10 +28,6 @@ repositories {
         url = "https://repo.papermc.io/repository/maven-public/"
     }
     maven {
-        name = "luckperms"
-        url = "https://repo.luckperms.net/"
-    }
-    maven {
         name = "placeholderapi"
         url = "https://repo.extendedclip.com/content/repositories/placeholderapi/"
     }

@@ -1,16 +1,12 @@
 version: 2
 # Public Maven hosts required by this Gradle build. No credentials needed.
 registries:
-  luckperms:
-    type: maven-repository
-    url: https://repo.luckperms.net/
   sirblobman:
     type: maven-repository
     url: https://nexus.sirblobman.xyz/public/
 updates:
   - package-ecosystem: gradle
     registries:
-      - luckperms
       - sirblobman
     directory: /
     schedule:
