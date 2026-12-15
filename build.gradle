@@ -56,7 +56,7 @@ dependencies {
 
     implementation 'com.zaxxer:HikariCP:5.1.0'
     implementation 'com.mysql:mysql-connector-j:9.2.0'
-    implementation 'redis.clients:jedis:7.1.0'
+    implementation 'redis.clients:jedis:8.1.0'
     implementation 'com.github.ben-manes.caffeine:caffeine:3.2.4'
 
     velocityCompileOnly 'com.velocitypowered:velocity-api:4.1.1-SNAPSHOT'
